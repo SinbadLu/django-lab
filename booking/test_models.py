@@ -39,12 +39,14 @@ def test_flight_code_is_unique(make_flight):
             make_flight("CZ100")
 
 
-def test_order_defaults_and_relation(flight):
+def test_order_defaults_and_relation(flight, user):
     # 直接通过 Order.objects.create 造订单，不填 status/created_at，用默认值
-    order = Order.objects.create(flight=flight, seats=2, amount=Decimal("2400.00"))
+    order = Order.objects.create(user=user, flight=flight, seats=2, amount=Decimal("2400.00"))
 
     assert order.status == Order.Status.HELD        # 默认状态是 held
     assert order.created_at is not None             # auto_now_add 自动填了创建时间
+    assert order.user == user                       # 订单归属当前用户
+    assert user.orders.count() == 1                 # user.orders 是反向查询名
 
     # 通过 ForeignKey 的 related_name 反查：flight.orders 是它所有订单的反向管理器
     assert flight.orders.count() == 1

@@ -1,21 +1,24 @@
 # -*- coding: utf-8 -*-
 """
-UI 自动化测试：用 Playwright 驱动真实浏览器，走一遍“查询航班 -> 下单”的页面流程。
-
-和前面测试的区别：
-  接口测试用 Django 的 client 直接发请求，看不见页面；
-  UI 测试打开真实浏览器，模拟用户输入、点击、等待页面响应，再断言页面上的文字。
+UI 自动化测试：Playwright 驱动真实浏览器，走“登录 → 查航班 → 选座下单 → 支付 → 退票”流程。
+数据要提交到数据库才能被 live_server 线程看到，所以用 transaction=True。
 """
 from datetime import timedelta
 
 import pytest
+from django.contrib.auth import get_user_model
 from django.utils import timezone
 from playwright.sync_api import expect
 
-from booking.models import Flight
+from booking.models import Flight, Order
 
-# transaction=True：数据会真正提交，这样 live_server 那个线程里的视图才能查到
 pytestmark = pytest.mark.django_db(transaction=True)
+
+PASSWORD = "StrongPass123"
+
+
+def create_user(username="tester"):
+    return get_user_model().objects.create_user(username=username, password=PASSWORD)
 
 
 def create_flight(code="CZ100", seats=10):
@@ -29,33 +32,63 @@ def create_flight(code="CZ100", seats=10):
     )
 
 
-def test_search_and_book_flight_in_browser(page, live_server):
+def login(page, live_server, username="tester"):
+    """在登录页填用户名密码，登录成功后会跳到 /ui/。"""
+    page.goto(f"{live_server.url}/accounts/login/")
+    page.fill("input[name=username]", username)
+    page.fill("input[name=password]", PASSWORD)
+    page.click("button[type=submit]")
+    page.wait_for_url(f"{live_server.url}/ui/")
+
+
+def test_ui_requires_login(client):
+    resp = client.get("/ui/")
+
+    assert resp.status_code == 302
+    assert resp.url.startswith("/accounts/login/")
+
+
+def test_search_book_pay_cancel_in_browser(page, live_server):
+    create_user()
     flight = create_flight()
+    login(page, live_server)
 
-    # page 是 pytest-playwright 提供的夹具（一个真实浏览器标签页）
-    # live_server 是 pytest-django 提供的夹具（跑起一个真的 Django 服务）
-    page.goto(f"{live_server.url}/ui/")
-
-    # 页面加载后会自动查一次：断言结果表格里出现了 CZ100（expect 会自动等待元素出现）
+    # 页面加载后自动查询：结果表格里出现 CZ100
     expect(page.get_by_test_id("results")).to_contain_text("CZ100")
 
-    # 模拟用户改查询条件并点“查询”
-    page.get_by_test_id("origin").fill("广州")
-    page.get_by_test_id("destination").fill("北京")
-    page.get_by_test_id("search").click()
-
-    # 点 CZ100 那一行的“下单”按钮，断言页面提示下单成功
+    # 选 2 张票并下单
+    page.get_by_test_id("seats-CZ100").select_option("2")
     page.get_by_test_id("book-CZ100").click()
     expect(page.get_by_test_id("message")).to_contain_text("下单成功")
 
-    # 最后回数据库确认库存真的少了一张
+    # 数据库里看到了订单，库存从 10 变成 8
     flight.refresh_from_db()
-    assert flight.seats == 9
+    assert flight.seats == 8
+    order = Order.objects.get(flight=flight)
+    assert order.user.username == "tester"
+
+    # “我的订单”表格里出现这笔订单，状态是待支付
+    row = page.locator(f'[data-order-id="{order.id}"]')
+    expect(row).to_contain_text("CZ100")
+    expect(row).to_contain_text("待支付")
+
+    # 点支付 → 状态变已支付
+    page.get_by_test_id(f"pay-{order.id}").click()
+    expect(row).to_contain_text("已支付")
+
+    # 点退票 → 状态变已取消，座位还回去
+    page.get_by_test_id(f"cancel-{order.id}").click()
+    expect(row).to_contain_text("已取消")
+    expect(page.get_by_test_id("message")).to_contain_text("退票成功")
+
+    flight.refresh_from_db()
+    assert flight.seats == 10
 
 
 def test_empty_search_shows_hint(page, live_server):
-    # 数据库里没有任何航班
-    page.goto(f"{live_server.url}/ui/")
+    create_user()
+    login(page, live_server)
+
     page.get_by_test_id("search").click()
 
     expect(page.get_by_test_id("message")).to_contain_text("暂无符合条件的航班")

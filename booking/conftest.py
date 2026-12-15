@@ -10,6 +10,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from booking.models import Flight
@@ -53,12 +54,18 @@ def flight(make_flight):
 
 
 @pytest.fixture
+def user(db):
+    """测试用户：注册/登录流程另有测试，业务和接口测试直接用 ORM 造一个。"""
+    return get_user_model().objects.create_user(username="tester", password="testpass123")
+
+
+@pytest.fixture
 def post_json(client):
     """
     发 JSON POST 请求的小工具。
 
     Django 测试客户端 client 默认把 data 当表单提交（application/x-www-form-urlencoded），
-    而我们的视图用 json.loads 解析请求体，所以这里统一改成用 json.dumps + JSON 的 Content-Type。
+    而我们的接口接收 JSON，所以这里统一用 json.dumps + application/json。
     （client 本身是 pytest-django 提供的内置夹具，不需要在这里定义。）
     """
     def _post(url, payload):

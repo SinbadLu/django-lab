@@ -22,12 +22,19 @@ from datetime import timedelta  # noqa: E402
 
 from django.utils import timezone  # noqa: E402
 
+from accounts.models import User  # noqa: E402
 from booking.models import Flight, Order  # noqa: E402
 
 
 def main():
     Order.objects.all().delete()
     Flight.objects.all().delete()
+
+    # 演示账号：Apifox 的 Basic 认证、Locust 压测、手工登录都用它
+    demo, _ = User.objects.get_or_create(username="demo")
+    demo.phone = "13800000000"
+    demo.set_password("demo12345")
+    demo.save()
 
     departure = timezone.now() + timedelta(days=3)
     Flight.objects.create(code="CZ100", origin="广州", destination="北京",

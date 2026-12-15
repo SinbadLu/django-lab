@@ -16,4 +16,6 @@ urlpatterns = [
     path('api/', include('booking.urls')),
     # UI 练习页面：/ui/（给 Playwright 自动化用）
     path('ui/', include('booking.ui_urls')),
+    # 用户认证页面：/accounts/login/、/accounts/register/、/accounts/logout/
+    path('accounts/', include('accounts.urls')),
 ]

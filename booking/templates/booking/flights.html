@@ -2,24 +2,35 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <title>畅游 · 机票预订（练习页）</title>
+  <title>畅游 · 机票预订</title>
   <style>
-    body { font-family: "Microsoft YaHei", sans-serif; max-width: 760px; margin: 40px auto; padding: 0 16px; color: #222; }
-    h1 { font-size: 22px; }
-    form { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; }
-    input { padding: 4px 8px; width: 120px; }
+    body { font-family: "Microsoft YaHei", sans-serif; max-width: 860px; margin: 32px auto; padding: 0 16px; color: #222; }
+    .topbar { display: flex; gap: 12px; align-items: center; justify-content: flex-end; font-size: 14px; }
+    .topbar form { margin: 0; }
+    h1 { font-size: 22px; margin-bottom: 8px; }
+    form.search { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
+    input, select { padding: 4px 8px; }
+    input[type=text] { width: 110px; }
     button { padding: 4px 12px; cursor: pointer; }
-    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
     th, td { border: 1px solid #ddd; padding: 6px 10px; text-align: left; font-size: 14px; }
     #message { min-height: 20px; color: #c83730; }
   </style>
 </head>
 <body>
+  <div class="topbar">
+    <span data-testid="username">你好，{{ request.user.username }}</span>
+    <form method="post" action="{% url 'logout' %}">
+      {% csrf_token %}
+      <button type="submit" data-testid="logout">退出</button>
+    </form>
+  </div>
+
   <h1>畅游 · 机票预订</h1>
 
-  <form id="search-form">
-    <label>出发地 <input id="origin" data-testid="origin" value="广州"></label>
-    <label>目的地 <input id="destination" data-testid="destination" value="北京"></label>
+  <form id="search-form" class="search">
+    <label>出发地 <input id="origin" data-testid="origin" type="text" value="广州"></label>
+    <label>目的地 <input id="destination" data-testid="destination" type="text" value="北京"></label>
     <button id="search-btn" data-testid="search" type="submit">查询</button>
   </form>
 
@@ -27,16 +38,38 @@
 
   <table>
     <thead>
-      <tr><th>航班</th><th>起飞时间</th><th>价格</th><th>余票</th><th>操作</th></tr>
+      <tr><th>航班</th><th>起飞时间</th><th>价格</th><th>余票</th><th>座位数</th><th>操作</th></tr>
     </thead>
     <tbody id="results" data-testid="results"></tbody>
+  </table>
+
+  <h2>我的订单</h2>
+  <table>
+    <thead>
+      <tr><th>订单号</th><th>航班</th><th>座位数</th><th>状态</th><th>金额</th><th>操作</th></tr>
+    </thead>
+    <tbody id="my-orders" data-testid="my-orders"></tbody>
   </table>
 
   <script>
     const results = document.getElementById("results");
     const message = document.getElementById("message");
+    const myOrders = document.getElementById("my-orders");
+    const STATUS_LABEL = { held: "待支付", paid: "已支付", cancelled: "已取消" };
 
     function showMessage(text) { message.textContent = text; }
+
+    // 从 cookie 里取 CSRF token：DRF 的 SessionAuthentication 要求 POST 带 X-CSRFToken
+    function getCookie(name) {
+      const parts = document.cookie ? document.cookie.split("; ") : [];
+      for (const part of parts) {
+        if (part.startsWith(name + "=")) return decodeURIComponent(part.slice(name.length + 1));
+      }
+      return "";
+    }
+    function jsonHeaders() {
+      return { "Content-Type": "application/json", "X-CSRFToken": getCookie("csrftoken") };
+    }
 
     async function search(ev) {
       if (ev) ev.preventDefault();
@@ -56,32 +89,105 @@
         tr.setAttribute("data-code", f.code);
         tr.innerHTML = "<td>" + f.code + "</td><td>" + f.departure + "</td><td>"
                      + f.price + "</td><td class='seats'>" + f.seats + "</td>";
-        const td = document.createElement("td");
+
+        // 座位数下拉框：最多选 5 张，且不超过余票
+        const seatTd = document.createElement("td");
+        const sel = document.createElement("select");
+        sel.setAttribute("data-testid", "seats-" + f.code);
+        for (let n = 1; n <= Math.min(5, f.seats); n++) {
+          const opt = document.createElement("option");
+          opt.value = n;
+          opt.textContent = n;
+          sel.appendChild(opt);
+        }
+        seatTd.appendChild(sel);
+        tr.appendChild(seatTd);
+
+        const btnTd = document.createElement("td");
         const btn = document.createElement("button");
         btn.textContent = "下单";
         btn.setAttribute("data-testid", "book-" + f.code);
-        btn.addEventListener("click", () => book(f.code));
-        td.appendChild(btn);
-        tr.appendChild(td);
+        btn.addEventListener("click", () => book(f.code, btn));
+        btnTd.appendChild(btn);
+        tr.appendChild(btnTd);
+
         results.appendChild(tr);
       }
     }
 
-    async function book(code) {
+    async function book(code, btn) {
+      const seats = parseInt(btn.closest("tr").querySelector("select").value, 10);
       showMessage("下单中...");
       const resp = await fetch("/api/orders/", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ flight_code: code, seats: 1 }),
+        headers: jsonHeaders(),
+        body: JSON.stringify({ flight_code: code, seats: seats }),
       });
       const data = await resp.json();
       if (!resp.ok) { showMessage(data.error || "下单失败"); return; }
-      await search();  // 刷新余票
+      await search();
+      await loadOrders();
       showMessage("下单成功，订单号 " + data.id + "，金额 " + data.amount);
     }
 
+    async function payOrder(id) {
+      const resp = await fetch(`/api/orders/${id}/pay/`, { method: "POST", headers: jsonHeaders() });
+      const data = await resp.json();
+      if (!resp.ok) { showMessage(data.error || "支付失败"); return; }
+      await loadOrders();
+      showMessage("支付成功，订单号 " + id);
+    }
+
+    async function cancelOrder(id) {
+      const resp = await fetch(`/api/orders/${id}/cancel/`, { method: "POST", headers: jsonHeaders() });
+      const data = await resp.json();
+      if (!resp.ok) { showMessage(data.error || "退票失败"); return; }
+      await loadOrders();
+      await search();
+      showMessage("退票成功，退款 " + data.refund);
+    }
+
+    async function loadOrders() {
+      const resp = await fetch("/api/orders/");
+      const data = await resp.json();
+      myOrders.innerHTML = "";
+      if (!resp.ok) { showMessage(data.error || "订单加载失败"); return; }
+      if (data.items.length === 0) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = "<td colspan='6'>暂无订单</td>";
+        myOrders.appendChild(tr);
+        return;
+      }
+      for (const o of data.items) {
+        const tr = document.createElement("tr");
+        tr.setAttribute("data-order-id", o.id);
+        tr.setAttribute("data-status", o.status);
+        tr.innerHTML = "<td>" + o.id + "</td><td>" + o.flight_code + "</td><td>"
+                     + o.seats + "</td><td class='order-status'>" + (STATUS_LABEL[o.status] || o.status)
+                     + "</td><td>" + o.amount + "</td>";
+        const actionTd = document.createElement("td");
+        if (o.status === "held") {
+          const pay = document.createElement("button");
+          pay.textContent = "支付";
+          pay.setAttribute("data-testid", "pay-" + o.id);
+          pay.addEventListener("click", () => payOrder(o.id));
+          actionTd.appendChild(pay);
+        }
+        if (o.status !== "cancelled") {
+          const cancel = document.createElement("button");
+          cancel.textContent = "退票";
+          cancel.setAttribute("data-testid", "cancel-" + o.id);
+          cancel.addEventListener("click", () => cancelOrder(o.id));
+          actionTd.appendChild(cancel);
+        }
+        tr.appendChild(actionTd);
+        myOrders.appendChild(tr);
+      }
+    }
+
     document.getElementById("search-form").addEventListener("submit", search);
-    search();  // 页面加载后自动查一次
+    search();       // 页面加载后自动查一次航班
+    loadOrders();   // 同时加载我的订单
   </script>
 </body>
 </html>

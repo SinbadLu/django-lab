@@ -35,6 +35,7 @@ INSTALLED_APPS = [
     # 第三方
     'rest_framework',
     # 自己的应用
+    'accounts',
     'booking',
 ]
 
@@ -53,6 +54,27 @@ MIDDLEWARE = [
 
 # 总路由表的位置：flight_site/urls.py
 ROOT_URLCONF = 'flight_site.urls'
+
+# 自定义用户模型：accounts.User 继承 AbstractUser 并加了 phone 字段
+AUTH_USER_MODEL = 'accounts.User'
+
+# 登录相关：未登录访问受保护页面会跳到 LOGIN_URL；登录/退出成功后跳回这些地址
+LOGIN_URL = '/accounts/login/'
+LOGIN_REDIRECT_URL = '/ui/'
+LOGOUT_REDIRECT_URL = '/accounts/login/'
+
+# Django REST Framework 全局配置
+REST_FRAMEWORK = {
+    # 认证方式：Basic（Apifox / Locust 用账号密码，最简单）+ Session（网页登录）
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework.authentication.BasicAuthentication',
+        'rest_framework.authentication.SessionAuthentication',
+    ],
+    # 默认允许匿名访问；需要登录的接口在视图上单独声明 IsAuthenticated
+    'DEFAULT_PERMISSION_CLASSES': [
+        'rest_framework.permissions.AllowAny',
+    ],
+}
 
 # 模板引擎配置（这个练习项目只返回 JSON，没有用到模板）
 TEMPLATES = [

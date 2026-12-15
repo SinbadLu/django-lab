@@ -20,6 +20,23 @@ class BookingUser(HttpUser):
     # 每个虚拟用户每次任务之间随机等 1~3 秒（模拟真实用户的思考时间）
     wait_time = between(1, 3)
 
+    def on_start(self):
+        # 下单/支付/退票接口要求登录。这里先走网页表单登录（拿到 session cookie），
+        # 再给后续 POST 请求带上 X-CSRFToken —— 模拟真实浏览器用户。
+        # 为什么不一直用 Basic Auth？那种方式每个请求都要做一次密码校验（PBKDF2 很慢），
+        # 会把响应时间拉高到几百毫秒，测出来的不是接口本身的性能。
+        # demo 账号由 seed_demo_data.py 创建，密码 demo12345。
+        self.client.get("/accounts/login/")
+        csrf = self.client.cookies.get("csrftoken")
+        self.client.post(
+            "/accounts/login/",
+            data={"username": "demo", "password": "demo12345", "csrfmiddlewaretoken": csrf},
+            headers={"Referer": f"{self.host}/accounts/login/"},
+        )
+        token = self.client.cookies.get("csrftoken")
+        if token:
+            self.client.headers.update({"X-CSRFToken": token})
+
     @task(4)
     def search_flights(self):
         """权重 4：最常见的操作是查询航班（只读，不会改数据）。"""

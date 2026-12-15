@@ -11,6 +11,7 @@ Django 的「模型（Model）」就是数据库表的 Python 描述：
 
 （迁移脚本在 booking/migrations/ 下，是 Django 自动生成的，一般不用手写。）
 """
+from django.conf import settings
 from django.db import models
 
 
@@ -48,6 +49,9 @@ class Order(models.Model):
         HELD = "held", "已占座"
         PAID = "paid", "已支付"
         CANCELLED = "cancelled", "已取消"
+
+    # 订单属于哪个用户；用户删除时其订单也删除。user.orders 可反查他的全部订单
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="orders")
 
     # ForeignKey = 多对一外键：多条 Order 指向一条 Flight
     #   on_delete=PROTECT      => 只要有订单引用这个航班，就不允许删航班

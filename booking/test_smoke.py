@@ -9,6 +9,7 @@ def test_project_is_configured():
     assert settings.ROOT_URLCONF == "flight_site.urls"
     # apps 是 Django 的应用注册表，用来查某个 app 有没有装进 INSTALLED_APPS
     assert apps.is_installed("booking")
+    assert apps.is_installed("accounts")
     assert apps.is_installed("rest_framework")
 
 

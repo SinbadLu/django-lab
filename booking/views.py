@@ -1,140 +1,112 @@
 # -*- coding: utf-8 -*-
 """
-视图（View）：一个函数接收 HTTP 请求（HttpRequest），返回 HTTP 响应（JsonResponse）。
-
-流程：URL 路由 -> 视图解析参数 -> 调用 services 里的业务函数 -> 把结果转成 JSON。
+视图层：
+  - 页面视图（ui_page）用 Django 模板返回 HTML；
+  - 接口视图用 Django REST Framework（@api_view + Response），需要登录的接口加 IsAuthenticated。
 """
-import json
-
+from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from django.shortcuts import render
-from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.csrf import ensure_csrf_cookie
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import ParseError
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
 
 from . import services
 from .models import Flight
+from .serializers import FlightSerializer, OrderSerializer
 from .services import BookingError
 
 
-def _flight_json(flight):
-    """把一个 Flight 对象转成可以放进 JSON 的字典。"""
-    return {
-        "id": flight.id,
-        "code": flight.code,
-        "origin": flight.origin,
-        "destination": flight.destination,
-        # datetime 不能直接 JSON 序列化，转成 ISO 字符串（如 2026-12-18T10:00:00+08:00）
-        "departure": flight.departure.isoformat(),
-        # Decimal 转 float 方便前端/测试直接比较；金额精度要求很高时也可转字符串
-        "price": float(flight.price),
-        "seats": flight.seats,
-    }
-
-
-def _order_json(order):
-    """把一个 Order 对象转成字典；order.flight.code 会顺带查出关联航班。"""
-    return {
-        "id": order.id,
-        "flight_code": order.flight.code,
-        "seats": order.seats,
-        "status": order.status,
-        "amount": float(order.amount),
-    }
-
-
-def _parse_json(request):
-    """
-    读取请求体里的 JSON。
-    空请求体当作 {}；不是合法 JSON 时返回 None，由调用方返回 400。
-    request.body 是 bytes，要先 decode 成 str 再 json.loads。
-    """
-    try:
-        return json.loads(request.body.decode("utf-8") or "{}")
-    except (ValueError, UnicodeDecodeError):
-        return None
-
-
 def ping(request):
-    """GET /api/ping/ -> {"status": "ok"}"""
+    """GET /api/ping/ -> {"status": "ok"}（不需要登录的普通 Django 视图）"""
     return JsonResponse({"status": "ok"})
 
 
+@login_required
+@ensure_csrf_cookie
 def ui_page(request):
-    """GET /ui/：返回一个带 JS 的机票预订练习页面（给 UI 自动化练手）。"""
-    # render 会去 booking/templates/booking/flights.html 找模板并返回 HTML
+    """GET /ui/：必须登录才能访问；返回带 JS 的机票预订页面。"""
+    # ensure_csrf_cookie：确保浏览器拿到 csrftoken cookie，页面里的 fetch POST 要带它
     return render(request, "booking/flights.html")
 
 
-@require_GET
+@api_view(["GET"])
+@permission_classes([AllowAny])
 def flight_list(request):
-    """GET /api/flights/?origin=广州&destination=北京 查询有余票的航班。"""
-    # request.GET 是查询参数字典（QueryDict）；.get("origin", "") 取不到时返回默认 ""
-    origin = request.GET.get("origin", "").strip()
-    destination = request.GET.get("destination", "").strip()
+    """GET /api/flights/?origin=广州&destination=北京 —— 查询有余票的航班（公开接口）"""
+    origin = request.query_params.get("origin", "").strip()
+    destination = request.query_params.get("destination", "").strip()
     if not origin or not destination:
-        # JsonResponse 第二个参数 status 指定 HTTP 状态码，默认 200
-        return JsonResponse({"error": "origin and destination are required"}, status=400)
+        return Response({"error": "origin and destination are required"}, status=400)
 
-    # 链式过滤条件：出发地、目的地匹配，且余票大于 0（seats__gt 是 Django 的查询语法）
     flights = Flight.objects.filter(origin=origin, destination=destination, seats__gt=0)
-    return JsonResponse({"items": [_flight_json(f) for f in flights]})
+    return Response({"items": FlightSerializer(flights, many=True).data})
 
 
-@require_GET
+@api_view(["GET"])
+@permission_classes([AllowAny])
 def flight_detail(request, code):
-    """GET /api/flights/<code>/ 查询单个航班。code 由 URL 路由传进来。"""
+    """GET /api/flights/<code>/ —— 单个航班详情（公开接口）"""
     try:
         flight = Flight.objects.get(code=code)
     except Flight.DoesNotExist:
-        return JsonResponse({"error": "flight not found"}, status=404)
-    return JsonResponse(_flight_json(flight))
+        return Response({"error": "flight not found"}, status=404)
+    return Response(FlightSerializer(flight).data)
 
 
-# @csrf_exempt：关闭 CSRF 校验（JSON 接口的客户端不会带表单里的 csrf token）。
-# 真实项目里接口一般会加登录鉴权，这里为了练习方便先不加。
-@csrf_exempt
-@require_POST
-def create_order(request):
-    """POST /api/orders/  请求体 {"flight_code": "CZ100", "seats": 2}"""
-    data = _parse_json(request)
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def orders(request):
+    """
+    GET  /api/orders/  查当前登录用户自己的订单列表
+    POST /api/orders/  下单（请求体 {"flight_code": "CZ100", "seats": 2}）
+    """
+    if request.method == "GET":
+        order_qs = request.user.orders.select_related("flight")
+        return Response({"items": OrderSerializer(order_qs, many=True).data})
+
+    # POST：解析 JSON 请求体；不是合法 JSON 时 DRF 会抛 ParseError
+    try:
+        data = request.data
+    except ParseError:
+        return Response({"error": "invalid JSON body"}, status=400)
     if not isinstance(data, dict):
-        return JsonResponse({"error": "invalid JSON body"}, status=400)
+        return Response({"error": "invalid JSON body"}, status=400)
 
     code = data.get("flight_code")
     seats = data.get("seats")
-    # 校验类型：缺字段、类型不对都直接 400，不要交给业务层去猜
     if not isinstance(code, str) or not isinstance(seats, int) or isinstance(seats, bool):
-        return JsonResponse({"error": "flight_code (string) and seats (int) are required"}, status=400)
+        return Response({"error": "flight_code (string) and seats (int) are required"}, status=400)
 
     try:
-        order = services.hold_seats(code, seats)
+        order = services.hold_seats(code, seats, request.user)
     except BookingError as exc:
-        # 业务异常转成 HTTP 状态码：找不到航班 404，其余（库存不足等）400
         status = 404 if str(exc) == "flight not found" else 400
-        return JsonResponse({"error": str(exc)}, status=status)
-    # 201 Created 表示资源创建成功
-    return JsonResponse(_order_json(order), status=201)
+        return Response({"error": str(exc)}, status=status)
+    return Response(OrderSerializer(order).data, status=201)
 
 
-@csrf_exempt
-@require_POST
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
 def pay_order(request, order_id):
-    """POST /api/orders/<id>/pay/ 支付订单。order_id 由 URL 路由按 int 传入。"""
+    """POST /api/orders/<id>/pay/ —— 支付自己的订单"""
     try:
-        order = services.pay_order(order_id)
+        order = services.pay_order(order_id, request.user)
     except BookingError as exc:
         status = 404 if str(exc) == "order not found" else 400
-        return JsonResponse({"error": str(exc)}, status=status)
-    return JsonResponse(_order_json(order))
+        return Response({"error": str(exc)}, status=status)
+    return Response(OrderSerializer(order).data)
 
 
-@csrf_exempt
-@require_POST
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
 def cancel_order(request, order_id):
-    """POST /api/orders/<id>/cancel/ 退票，返回退款金额。"""
+    """POST /api/orders/<id>/cancel/ —— 退自己的订单"""
     try:
-        refund = services.cancel_order(order_id)
+        refund = services.cancel_order(order_id, request.user)
     except BookingError as exc:
         status = 404 if str(exc) == "order not found" else 400
-        return JsonResponse({"error": str(exc)}, status=status)
-    return JsonResponse({"order_id": order_id, "refund": float(refund)})
+        return Response({"error": str(exc)}, status=status)
+    return Response({"order_id": order_id, "refund": float(refund)})
