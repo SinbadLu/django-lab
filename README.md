@@ -110,7 +110,7 @@
 - `requirements.txt`：跑测试需要的依赖（Django、DRF、pytest、pytest-django、playwright、pytest-playwright）。
 - `.github/workflows/ci.yml`：push / PR 时在 Ubuntu 上自动：装 Python 3.12 → `pip install -r requirements.txt` → `python -m playwright install --with-deps chromium` → `python -m pytest -q`。
 - `.gitignore`：忽略 `db.sqlite3`、`ms-playwright/`、`__pycache__/`、`.pytest_cache/`、`.venv/`。
-- 本地模拟过一次 CI：新建空虚拟环境 → 只装 `requirements.txt` → `pytest -q` → **36 passed**，说明依赖清单是完整的。
+- 本地模拟过一次 CI：新建空虚拟环境 → 只装 `requirements.txt` → `pytest -q`。这次是在加入认证之前做的（当时 26 passed）；之后新增的是 accounts 应用和相关测试，没有新增第三方依赖，当前本机 venv 全量 **36 passed**。
 - 要真正跑起来：在 GitHub 建一个空仓库（不要勾选自动生成 README），把本目录 push 上去，Actions 页会自动出现一次 `CI` 运行。认证用 GitHub Desktop 或 Git Credential Manager 登录最省事。
 
 ```text
