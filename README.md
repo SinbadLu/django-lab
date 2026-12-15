@@ -25,8 +25,8 @@
 | `booking/ui_urls.py` | `/ui/` 的路由 |
 | `pytest.ini` | `DJANGO_SETTINGS_MODULE = flight_site.settings` |
 | `seed_demo_data.py` | 重置演示数据 + 创建演示账号 `demo / demo12345` |
-| `perf/locustfile.py` | Locust 压测脚本（用 Basic Auth 以 demo 身份登录） |
-| `requirements.txt` | 测试依赖 |
+| `perf/locustfile.py` | Locust 压测脚本（`on_start` 走网页登录拿 session，后续带 CSRF 头） |
+| `requirements.txt` | 测试依赖（含 `mysqlclient`） |
 
 ## 常用命令（都在 django-lab 目录下执行）
 
@@ -42,12 +42,15 @@
 
 默认没有 `.env` 时用 SQLite，测试和 CI 都不需要 MySQL。要用 MySQL：
 
+> 本机实际配置：**Django 5.2.20（LTS）+ MySQL 8.0.39**，库名 `flight_lab`，账号 `luxinbo`，密码写在本地 `.env`（已 gitignore）。
+> 为什么不用 Django 6.1：它要求 MySQL 8.4+，本机 MySQL 是 8.0.39，所以把 Django 定在仍支持 MySQL 8.0 的 5.2 LTS。
+
 1. 建库（字符集用 utf8mb4）和用户：
 
    ```sql
    CREATE DATABASE flight_lab CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
    CREATE USER 'your_mysql_user'@'localhost' IDENTIFIED BY 'your_password';
-   GRANT ALL PRIVILEGES ON flight_lab.* TO 'your_mysql_user'@'localhost';
+   GRANT ALL PRIVILEGES ON *.* TO 'your_mysql_user'@'localhost';
    FLUSH PRIVILEGES;
    ```
 
@@ -60,7 +63,8 @@
    ..\venv\Scripts\python.exe -m pytest -q
    ```
 
-4. `settings.py` 的逻辑：读到 `DB_NAME`（环境变量或 `.env`）就用 MySQL，否则用 SQLite。pytest 会自动建一个独立的测试库（`test_flight_lab`），用完销毁，不会动开发库；用户需要有建库/删库权限。CI 上没有 `.env`，所以跑的是 SQLite。
+4. `settings.py` 的逻辑：读到 `DB_NAME`（环境变量或 `.env`）就用 MySQL，否则用 SQLite。pytest 会自动建一个独立的测试库（`test_flight_lab`），用完销毁，不会动开发库；用户需要有建库/删库权限（所以示例里给了 `*.*` 权限，本机开发方便；生产要收窄）。CI 上没有 `.env`，所以跑的是 SQLite。
+5. 本机已验证：MySQL 下 `pytest -q` 为 **36 passed**；`migrate` 和 `seed_demo_data.py` 也在 `flight_lab` 上执行成功。
 
 ## 接口
 
@@ -125,16 +129,19 @@
 - ping（基线）：`GET /api/ping/`
 - 下单 → 支付 → 退票（写流程）：`PERF1` 下单 1 座、支付、退票，把座位还回去
 
-一次实测（20 用户 / 20 秒，已加登录）：264 个请求、约 14 req/s，业务接口（查询/下单/支付/退票）平均十几毫秒、P95 约 30ms；有 2 个失败（0.76%），全部是并发写时的 500。看服务端日志是 `sqlite3.OperationalError: database is locked`——SQLite 同一时刻只允许一个写事务，20 个用户同时下单/支付就会撞锁。这不是 Locust 的问题，正是性能测试要暴露的瓶颈：真实项目要换 MySQL/PostgreSQL，或降低写并发、加锁等待/重试。只读的查询请求 0 失败。
+压测结果对比：
 
-注意：登录接口单独看约 3~4 秒（Django 的 PBKDF2 密码哈希本来就慢），所以压测脚本只在 `on_start` 走一次网页登录、后续复用 session；如果每个请求都用 Basic Auth 带密码，测出来的全是密码校验耗时。
+- **SQLite 上**（20 用户 / 20 秒，已加登录）：264 个请求、约 14 req/s，业务接口平均十几毫秒；有 2 个失败（0.76%），全部是并发写的 500。服务端日志是 `sqlite3.OperationalError: database is locked`——SQLite 同一时刻只允许一个写事务，20 个用户同时下单/支付就会撞锁。**这就是性能测试暴露的瓶颈**。
+- **切到 MySQL 8.0.39 后**（同样 20 用户 / 20 秒）：308 个请求、约 17 req/s，**0 失败**；查询/下单/支付/退票平均 10~14ms，P95 约 20~30ms。写锁的 500 消失了。
+
+注意：登录接口单独看约 1.5~4 秒（Django 的 PBKDF2 密码哈希本来就慢），所以压测脚本只在 `on_start` 走一次网页登录、后续复用 session；如果每个请求都用 Basic Auth 带密码，测出来的全是密码校验耗时。
 
 ## CI（GitHub Actions）
 
-- `requirements.txt`：跑测试需要的依赖（Django、DRF、pytest、pytest-django、playwright、pytest-playwright）。
-- `.github/workflows/ci.yml`：push / PR 时在 Ubuntu 上自动：装 Python 3.12 → `pip install -r requirements.txt` → `python -m playwright install --with-deps chromium` → `python -m pytest -q`。
-- `.gitignore`：忽略 `db.sqlite3`、`ms-playwright/`、`__pycache__/`、`.pytest_cache/`、`.venv/`。
-- 本地模拟过一次 CI：新建空虚拟环境 → 只装 `requirements.txt` → `pytest -q`。这次是在加入认证之前做的（当时 26 passed）；之后新增的是 accounts 应用和相关测试，没有新增第三方依赖，当前本机 venv 全量 **36 passed**。
+- `requirements.txt`：跑测试需要的依赖（Django 5.2.20、DRF、pytest、pytest-django、playwright、pytest-playwright、mysqlclient）。
+- `.github/workflows/ci.yml`：push / PR 时在 Ubuntu 上自动：装 Python 3.12 → 装 MySQL 客户端头文件（编译 mysqlclient 用）→ `pip install -r requirements.txt` → `python -m playwright install --with-deps chromium` → `python -m pytest -q`。CI 上没有 `.env`，所以测试走 SQLite。
+- `.gitignore`：忽略 `db.sqlite3`、`.env`、`ms-playwright/`、`__pycache__/`、`.pytest_cache/`、`.venv/`。
+- 本地模拟过一次 CI：新建空虚拟环境 → 只装 `requirements.txt` → `pytest -q`。这次是在加入认证之前做的（当时 26 passed，Django 还是 6.1）；之后新增的是 accounts 应用和相关测试，本机 venv 在 Django 5.2.20 下全量 **36 passed**（MySQL）。
 - 要真正跑起来：在 GitHub 建一个空仓库（不要勾选自动生成 README），把本目录 push 上去，Actions 页会自动出现一次 `CI` 运行。认证用 GitHub Desktop 或 Git Credential Manager 登录最省事。
 
 ```text

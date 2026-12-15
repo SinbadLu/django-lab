@@ -59,6 +59,9 @@ ROOT_URLCONF = 'flight_site.urls'
 # 自定义用户模型：accounts.User 继承 AbstractUser 并加了 phone 字段
 AUTH_USER_MODEL = 'accounts.User'
 
+# 主键用 BigAutoField（与迁移文件一致；Django 5.2 默认是 AutoField，需显式配置）
+DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
 # 登录相关：未登录访问受保护页面会跳到 LOGIN_URL；登录/退出成功后跳回这些地址
 LOGIN_URL = '/accounts/login/'
 LOGIN_REDIRECT_URL = '/ui/'
@@ -153,8 +156,4 @@ STATIC_URL = 'static/'
 
 # ---------- 邮件 ----------
 # 开发时邮件内容直接打印到控制台
-MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
-}
+EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
