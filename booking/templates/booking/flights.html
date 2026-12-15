@@ -52,9 +52,11 @@
   </table>
 
   <script>
+    // 取页面里几个元素的引用，后面往里面写内容
     const results = document.getElementById("results");
     const message = document.getElementById("message");
     const myOrders = document.getElementById("my-orders");
+    // 后端返回的状态是英文（held/paid/cancelled），页面上显示成中文
     const STATUS_LABEL = { held: "待支付", paid: "已支付", cancelled: "已取消" };
 
     function showMessage(text) { message.textContent = text; }
@@ -67,12 +69,17 @@
       }
       return "";
     }
+    // 发 JSON POST 时要带的请求头：
+    //   Content-Type 告诉后端请求体是 JSON
+    //   X-CSRFToken 是 Django 的 CSRF 防护要求，值来自 cookie（Django 会自动校验）
     function jsonHeaders() {
       return { "Content-Type": "application/json", "X-CSRFToken": getCookie("csrftoken") };
     }
 
+    // 查询航班：fetch GET /api/flights/，把返回的每个航班渲染成表格的一行
+    // （查询接口是公开的，不需要登录；但页面本身需要登录）
     async function search(ev) {
-      if (ev) ev.preventDefault();
+      if (ev) ev.preventDefault();   // 阻止表单默认刷新页面的行为
       results.innerHTML = "";
       const origin = document.getElementById("origin").value.trim();
       const destination = document.getElementById("destination").value.trim();
@@ -115,7 +122,9 @@
       }
     }
 
+    // 下单：从按钮所在行找到座位数下拉框，POST /api/orders/，成功后刷新航班和订单列表
     async function book(code, btn) {
+      // closest("tr") 找到这一行的 <tr>，再找里面的 <select>，取出用户选的座位数
       const seats = parseInt(btn.closest("tr").querySelector("select").value, 10);
       showMessage("下单中...");
       const resp = await fetch("/api/orders/", {
@@ -130,6 +139,7 @@
       showMessage("下单成功，订单号 " + data.id + "，金额 " + data.amount);
     }
 
+    // 支付：POST /api/orders/<id>/pay/，然后重新加载订单列表刷新状态
     async function payOrder(id) {
       const resp = await fetch(`/api/orders/${id}/pay/`, { method: "POST", headers: jsonHeaders() });
       const data = await resp.json();
@@ -138,6 +148,7 @@
       showMessage("支付成功，订单号 " + id);
     }
 
+    // 退票：POST /api/orders/<id>/cancel/，成功后刷新订单列表，并刷新航班余票
     async function cancelOrder(id) {
       const resp = await fetch(`/api/orders/${id}/cancel/`, { method: "POST", headers: jsonHeaders() });
       const data = await resp.json();
@@ -147,6 +158,8 @@
       showMessage("退票成功，退款 " + data.refund);
     }
 
+    // 加载「我的订单」：GET /api/orders/（浏览器自动带上登录后的 session cookie）
+    // 根据订单状态渲染按钮：待支付才有“支付”，未取消的才有“退票”
     async function loadOrders() {
       const resp = await fetch("/api/orders/");
       const data = await resp.json();
