@@ -1,0 +1,7 @@
+# Dependencies needed to run the test suite (installed in GitHub Actions).
+Django==6.1.4
+djangorestframework==3.18.3
+pytest==9.2.0
+pytest-django==4.14.0
+playwright==1.66.0
+pytest-playwright==0.10.0

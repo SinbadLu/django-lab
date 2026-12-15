@@ -1,0 +1,38 @@
+# CI：每次 push / PR 到 GitHub，GitHub 都会在云端新开一台 Ubuntu 机器，
+# 按下面的步骤装依赖、装浏览器、跑全部 pytest，然后把结果标在提交记录上。
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      # 1. 把仓库代码拉到云端机器上
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 2. 安装 Python 3.12，并缓存 pip 下载，加快后续构建
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      # 3. 安装依赖（版本都在 requirements.txt 里）
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      # 4. 安装 Playwright 的 Chromium 和系统依赖（UI 测试要用）
+      - name: Install Playwright Chromium
+        run: python -m playwright install --with-deps chromium
+
+      # 5. 跑全部测试（与你在本地执行的命令一样）
+      - name: Run tests
+        run: python -m pytest -q

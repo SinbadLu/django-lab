@@ -1,0 +1,15 @@
+# Python 缓存
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 本地数据库（每次 seed 都会重建，不要提交）
+db.sqlite3
+*.sqlite3
+
+# Playwright 浏览器（几百 MB，CI 上现装，不提交）
+ms-playwright/
+
+# 本地虚拟环境
+.venv/
+venv/
