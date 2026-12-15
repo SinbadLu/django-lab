@@ -38,6 +38,30 @@
 ..\venv\Scripts\python.exe -m pytest -v
 ```
 
+## 数据库：SQLite 或 MySQL
+
+默认没有 `.env` 时用 SQLite，测试和 CI 都不需要 MySQL。要用 MySQL：
+
+1. 建库（字符集用 utf8mb4）和用户：
+
+   ```sql
+   CREATE DATABASE flight_lab CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   CREATE USER 'your_mysql_user'@'localhost' IDENTIFIED BY 'your_password';
+   GRANT ALL PRIVILEGES ON flight_lab.* TO 'your_mysql_user'@'localhost';
+   FLUSH PRIVILEGES;
+   ```
+
+2. 把 `.env.example` 复制成 `.env`，填 `DB_NAME`、`DB_USER`、`DB_PASSWORD`、`DB_HOST`、`DB_PORT`（`.env` 已被 gitignore，不会提交）。
+3. 需要安装驱动 `mysqlclient`（已写入 `requirements.txt`）。然后：
+
+   ```text
+   ..\venv\Scripts\python.exe manage.py migrate
+   ..\venv\Scripts\python.exe seed_demo_data.py
+   ..\venv\Scripts\python.exe -m pytest -q
+   ```
+
+4. `settings.py` 的逻辑：读到 `DB_NAME`（环境变量或 `.env`）就用 MySQL，否则用 SQLite。pytest 会自动建一个独立的测试库（`test_flight_lab`），用完销毁，不会动开发库；用户需要有建库/删库权限。CI 上没有 `.env`，所以跑的是 SQLite。
+
 ## 接口
 
 | 方法 | 路径 | 是否登录 | 说明 |

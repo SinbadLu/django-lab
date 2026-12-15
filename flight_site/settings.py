@@ -5,6 +5,7 @@ Django 项目的总配置文件（由 startproject 自动生成，之后按需�
 manage.py 和 pytest 都通过 DJANGO_SETTINGS_MODULE = "flight_site.settings" 找到这里。
 下面只加了中文注释，配置值保持生成时的样子（仅改了 ALLOWED_HOSTS/应用/语言/时区）。
 """
+import os
 from pathlib import Path
 
 # BASE_DIR = 项目根目录（manage.py 所在的那个目录）
@@ -97,14 +98,35 @@ WSGI_APPLICATION = 'flight_site.wsgi.application'
 
 
 # ---------- 数据库 ----------
-# 开发用 SQLite（一个文件，不用装数据库服务）；文件就在项目根目录
-# 注意：pytest 跑测试时会自动另建一个内存测试库，不会动这个 db.sqlite3
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+# 本地想用 MySQL：把 django-lab/.env.example 复制成 .env 并填好连接信息（.env 已被 gitignore）。
+# 没有 .env 时退回 SQLite —— 比如 GitHub Actions 上没有 MySQL 服务，测试照样能跑。
+_env_file = BASE_DIR / '.env'
+if _env_file.exists():
+    for _line in _env_file.read_text(encoding='utf-8').splitlines():
+        _line = _line.strip()
+        if _line and not _line.startswith('#') and '=' in _line:
+            _key, _value = _line.split('=', 1)
+            os.environ.setdefault(_key.strip(), _value.strip())
+
+if os.environ.get('DB_NAME'):
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.mysql',
+            'NAME': os.environ['DB_NAME'],
+            'USER': os.environ.get('DB_USER', 'root'),
+            'PASSWORD': os.environ.get('DB_PASSWORD', ''),
+            'HOST': os.environ.get('DB_HOST', '127.0.0.1'),
+            'PORT': os.environ.get('DB_PORT', '3306'),
+            'OPTIONS': {'charset': 'utf8mb4'},
+        }
     }
-}
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
+    }
 
 
 # ---------- 密码校验规则 ----------

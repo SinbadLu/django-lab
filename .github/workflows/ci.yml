@@ -23,16 +23,22 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      # 3. 安装依赖（版本都在 requirements.txt 里）
+      # 3. requirements 里有 mysqlclient，编译它需要 MySQL 客户端库（CI 上测试走 SQLite，不连 MySQL）
+      - name: Install MySQL client headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y default-libmysqlclient-dev build-essential pkg-config
+
+      # 4. 安装依赖（版本都在 requirements.txt 里）
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      # 4. 安装 Playwright 的 Chromium 和系统依赖（UI 测试要用）
+      # 5. 安装 Playwright 的 Chromium 和系统依赖（UI 测试要用）
       - name: Install Playwright Chromium
         run: python -m playwright install --with-deps chromium
 
-      # 5. 跑全部测试（与你在本地执行的命令一样）
+      # 6. 跑全部测试（与你在本地执行的命令一样；CI 上没有 .env，所以走 SQLite）
       - name: Run tests
         run: python -m pytest -q
