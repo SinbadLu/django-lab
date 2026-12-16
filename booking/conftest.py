@@ -9,10 +9,12 @@ import os
 from datetime import timedelta
 from pathlib import Path
 
+import allure
 import pytest
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
+from booking.api_client import BookingApiClient
 from booking.models import Flight
 
 # 本机练习：浏览器放在 django-lab/ms-playwright（已写进 .gitignore，不会提交）
@@ -60,13 +62,41 @@ def user(db):
 
 
 @pytest.fixture
+def api_client(client):
+    """接口测试客户端封装：把 URL、JSON 序列化、登录等细节收进 BookingApiClient。"""
+    return BookingApiClient(client)
+
+
+# Allure 报告的 feature 标签：按测试文件名分组，不用在每个用例上写装饰器
+FEATURE_BY_FILE = {
+    "test_smoke.py": "冒烟测试",
+    "test_accounts.py": "账号认证",
+    "test_models.py": "模型测试",
+    "test_services.py": "业务逻辑",
+    "test_api.py": "接口测试",
+    "test_data_driven.py": "接口测试（数据驱动）",
+    "test_ui.py": "UI 自动化",
+}
+
+
+@pytest.fixture(autouse=True)
+def _allure_feature(request):
+    """每条用例执行前，根据所在文件名给 Allure 报告打上 feature 标签。"""
+    node_path = getattr(request.node, "path", None)
+    name = node_path.name if node_path is not None else ""
+    feature = FEATURE_BY_FILE.get(name)
+    if feature:
+        allure.dynamic.feature(feature)
+
+
+@pytest.fixture
 def post_json(client):
     """
-    发 JSON POST 请求的小工具。
+    发 JSON POST 请求的底层小工具（保留给需要手工发任意 JSON 的场景）。
 
     Django 测试客户端 client 默认把 data 当表单提交（application/x-www-form-urlencoded），
     而我们的接口接收 JSON，所以这里统一用 json.dumps + application/json。
-    （client 本身是 pytest-django 提供的内置夹具，不需要在这里定义。）
+    标准接口调用优先用 api_client。
     """
     def _post(url, payload):
         return client.post(url, data=json.dumps(payload), content_type="application/json")

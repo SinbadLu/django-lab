@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 """
-UI 自动化测试：Playwright 驱动真实浏览器，走“登录 → 查航班 → 选座下单 → 支付 → 退票”流程。
-数据要提交到数据库才能被 live_server 线程看到，所以用 transaction=True。
+UI 自动化测试：Playwright 驱动真实浏览器，走“登录 → 查航班 → 选座下单 → 支付 → 退票”。
+
+页面元素和操作封装在 booking/pages.py（LoginPage、FlightsPage），
+所以这里只写业务流程，不直接写 CSS 选择器。
+数据要真正提交到数据库才能被 live_server 线程看到，所以用 transaction=True。
 """
 from datetime import timedelta
 
@@ -11,6 +14,7 @@ from django.utils import timezone
 from playwright.sync_api import expect
 
 from booking.models import Flight, Order
+from booking.pages import FlightsPage, LoginPage
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -33,15 +37,12 @@ def create_flight(code="CZ100", seats=10):
 
 
 def login(page, live_server, username="tester"):
-    """在登录页填用户名密码，登录成功后会跳到 /ui/。"""
-    page.goto(f"{live_server.url}/accounts/login/")
-    page.fill("input[name=username]", username)
-    page.fill("input[name=password]", PASSWORD)
-    page.click("button[type=submit]")
-    page.wait_for_url(f"{live_server.url}/ui/")
+    # 用页面对象走真实登录表单，登录成功后页面会跳到 /ui/
+    LoginPage(page).open(live_server.url).login(username, PASSWORD)
 
 
 def test_ui_requires_login(client):
+    # 这是非浏览器测试：用 Django client 验证未登录访问 /ui/ 会 302 跳登录页
     resp = client.get("/ui/")
 
     assert resp.status_code == 302
@@ -53,13 +54,14 @@ def test_search_book_pay_cancel_in_browser(page, live_server):
     flight = create_flight()
     login(page, live_server)
 
-    # 页面加载后自动查询：结果表格里出现 CZ100
-    expect(page.get_by_test_id("results")).to_contain_text("CZ100")
+    flights = FlightsPage(page)
 
-    # 选 2 张票并下单
-    page.get_by_test_id("seats-CZ100").select_option("2")
-    page.get_by_test_id("book-CZ100").click()
-    expect(page.get_by_test_id("message")).to_contain_text("下单成功")
+    # 页面加载后自动查询：结果表格里出现 CZ100
+    expect(flights.results).to_contain_text("CZ100")
+
+    # 选 2 张票并下单（页面对象里会选下拉框、点按钮）
+    flights.book("CZ100", seats=2)
+    expect(flights.message).to_contain_text("下单成功")
 
     # 数据库里看到了订单，库存从 10 变成 8
     flight.refresh_from_db()
@@ -68,18 +70,18 @@ def test_search_book_pay_cancel_in_browser(page, live_server):
     assert order.user.username == "tester"
 
     # “我的订单”表格里出现这笔订单，状态是待支付
-    row = page.locator(f'[data-order-id="{order.id}"]')
+    row = flights.order_row(order.id)
     expect(row).to_contain_text("CZ100")
     expect(row).to_contain_text("待支付")
 
     # 点支付 → 状态变已支付
-    page.get_by_test_id(f"pay-{order.id}").click()
+    flights.pay(order.id)
     expect(row).to_contain_text("已支付")
 
     # 点退票 → 状态变已取消，座位还回去
-    page.get_by_test_id(f"cancel-{order.id}").click()
+    flights.cancel(order.id)
     expect(row).to_contain_text("已取消")
-    expect(page.get_by_test_id("message")).to_contain_text("退票成功")
+    expect(flights.message).to_contain_text("退票成功")
 
     flight.refresh_from_db()
     assert flight.seats == 10
@@ -89,6 +91,7 @@ def test_empty_search_shows_hint(page, live_server):
     create_user()
     login(page, live_server)
 
-    page.get_by_test_id("search").click()
+    flights = FlightsPage(page)
+    flights.search()          # 没有航班：点查询，页面提示“暂无符合条件的航班”
 
-    expect(page.get_by_test_id("message")).to_contain_text("暂无符合条件的航班")
+    expect(flights.message).to_contain_text("暂无符合条件的航班")

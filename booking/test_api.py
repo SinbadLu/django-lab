@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """
-接口测试：用 Django 的 client 夹具发请求，验证状态码、JSON 响应和数据库副作用。
+接口测试：用 api_client 夹具（Django test Client 的封装）发请求。
 
-接口现在用 DRF 实现并加了登录校验：
-  - 查询航班是公开接口；
-  - 下单、支付、退票、查我的订单必须登录（client.force_login(user) 模拟已登录）。
+用例只需要写业务动作，比如 api_client.create_order("CZ100", 2)；
+URL、JSON 序列化、登录都在 BookingApiClient 里封装好了。
+数据驱动那组用例在 test_data_driven.py（数据在 test_data/order_cases.yaml）。
 """
 from django.contrib.auth import get_user_model
 
@@ -12,10 +12,10 @@ from booking.models import Order
 
 
 # ---------- 公开接口 ----------
-def test_list_flights_is_public(client, flight, make_flight):
+def test_list_flights_is_public(api_client, flight, make_flight):
     make_flight("MU200", seats=1)
 
-    resp = client.get("/api/flights/", {"origin": "广州", "destination": "北京"})
+    resp = api_client.get_flights("广州", "北京")
 
     assert resp.status_code == 200
     data = resp.json()
@@ -26,43 +26,44 @@ def test_list_flights_is_public(client, flight, make_flight):
         assert field in item
 
 
-def test_list_flights_hides_sold_out(client, make_flight):
+def test_list_flights_hides_sold_out(api_client, make_flight):
     make_flight("CA300", seats=0)
 
-    resp = client.get("/api/flights/", {"origin": "广州", "destination": "北京"})
+    resp = api_client.get_flights("广州", "北京")
 
     assert resp.json()["items"] == []
 
 
-def test_list_flights_missing_params_returns_400(client):
-    resp = client.get("/api/flights/")
+def test_list_flights_missing_params_returns_400(api_client):
+    # 不传 origin/destination：api_client 会发一个不带查询串的请求
+    resp = api_client.get_flights()
 
     assert resp.status_code == 400
     assert "origin" in resp.json()["error"]
 
 
-def test_flight_detail(client, flight):
-    assert client.get("/api/flights/CZ100/").json()["code"] == "CZ100"
+def test_flight_detail(api_client, flight):
+    assert api_client.get_flight("CZ100").json()["code"] == "CZ100"
 
-    resp = client.get("/api/flights/XX999/")
+    resp = api_client.get_flight("XX999")
     assert resp.status_code == 404
     assert resp.json()["error"] == "flight not found"
 
 
 # ---------- 登录校验 ----------
-def test_create_order_requires_login(client, flight, post_json):
-    # 没登录就下单：DRF 的 IsAuthenticated 返回 401
-    resp = post_json("/api/orders/", {"flight_code": "CZ100", "seats": 2})
+def test_create_order_requires_login(api_client, flight):
+    # 没调用 api_client.login(user)：订单接口返回 401
+    resp = api_client.create_order("CZ100", 2)
 
     assert resp.status_code == 401
     assert Order.objects.count() == 0
 
 
 # ---------- 下单 ----------
-def test_create_order_returns_201_and_uses_seats(client, user, flight, post_json):
-    client.force_login(user)                    # 模拟已登录用户
+def test_create_order_returns_201_and_uses_seats(api_client, user, flight):
+    api_client.login(user)
 
-    resp = post_json("/api/orders/", {"flight_code": "CZ100", "seats": 2})
+    resp = api_client.create_order("CZ100", 2)
 
     assert resp.status_code == 201
     body = resp.json()
@@ -75,70 +76,70 @@ def test_create_order_returns_201_and_uses_seats(client, user, flight, post_json
     assert Order.objects.get(pk=body["id"]).user == user
 
 
-def test_create_order_rejects_bad_payload(client, user, make_flight, post_json):
+def test_create_order_rejects_bad_payload(api_client, user, make_flight):
     make_flight("MU200", seats=1)
-    client.force_login(user)
+    api_client.login(user)
 
     # 类型不对：seats 传成字符串
-    resp = post_json("/api/orders/", {"flight_code": "MU200", "seats": "2"})
+    resp = api_client.create_order("MU200", "2")
     assert resp.status_code == 400
 
     # 业务规则不满足：超卖
-    resp = post_json("/api/orders/", {"flight_code": "MU200", "seats": 2})
+    resp = api_client.create_order("MU200", 2)
     assert resp.status_code == 400
     assert resp.json()["error"] == "not enough seats"
 
     assert Order.objects.count() == 0
 
 
-def test_invalid_json_returns_400(client, user):
-    client.force_login(user)
+def test_invalid_json_returns_400(api_client, user):
+    api_client.login(user)
 
-    resp = client.post("/api/orders/", data="not-json", content_type="application/json")
+    resp = api_client.create_order_raw("not-json")
 
     assert resp.status_code == 400
     assert resp.json()["error"] == "invalid JSON body"
 
 
 # ---------- 支付 / 退票 / 订单列表 ----------
-def test_pay_then_cancel_flow(client, user, flight, post_json):
-    client.force_login(user)
-    order = post_json("/api/orders/", {"flight_code": "CZ100", "seats": 2}).json()
+def test_pay_then_cancel_flow(api_client, user, flight):
+    api_client.login(user)
+    order = api_client.create_order("CZ100", 2).json()
 
-    pay = client.post(f"/api/orders/{order['id']}/pay/")
+    pay = api_client.pay_order(order["id"])
     assert pay.status_code == 200
     assert pay.json()["status"] == "paid"
 
-    cancel = client.post(f"/api/orders/{order['id']}/cancel/")
+    cancel = api_client.cancel_order(order["id"])
     assert cancel.status_code == 200
     assert cancel.json()["refund"] == 2400.0
 
     flight.refresh_from_db()
     assert flight.seats == 10
 
-    again = client.post(f"/api/orders/{order['id']}/cancel/")
+    again = api_client.cancel_order(order["id"])
     assert again.status_code == 400
     assert again.json()["error"] == "order already cancelled"
 
 
-def test_unknown_order_returns_404(client, user):
-    client.force_login(user)
+def test_unknown_order_returns_404(api_client, user):
+    api_client.login(user)
 
-    resp = client.post("/api/orders/99999/pay/")
+    resp = api_client.pay_order(99999)
 
     assert resp.status_code == 404
     assert resp.json()["error"] == "order not found"
 
 
-def test_order_list_returns_only_own_orders(client, user, flight, post_json):
-    client.force_login(user)
-    post_json("/api/orders/", {"flight_code": "CZ100", "seats": 1})
+def test_order_list_returns_only_own_orders(api_client, user, flight):
+    api_client.login(user)
+    api_client.create_order("CZ100", 1)
 
     other = get_user_model().objects.create_user(username="other", password="testpass123")
-    client.force_login(other)
-    other_order = post_json("/api/orders/", {"flight_code": "CZ100", "seats": 1}).json()
+    api_client.login(other)
+    other_order = api_client.create_order("CZ100", 1).json()
 
-    resp = client.get("/api/orders/")
+    resp = api_client.list_orders()
     assert resp.status_code == 200
     items = resp.json()["items"]
     assert len(items) == 1
@@ -146,13 +147,13 @@ def test_order_list_returns_only_own_orders(client, user, flight, post_json):
     assert items[0]["flight_code"] == "CZ100"
 
 
-def test_cannot_pay_other_users_order_via_api(client, user, flight, post_json):
-    client.force_login(user)
-    order = post_json("/api/orders/", {"flight_code": "CZ100", "seats": 1}).json()
+def test_cannot_pay_other_users_order_via_api(api_client, user, flight):
+    api_client.login(user)
+    order = api_client.create_order("CZ100", 1).json()
 
     other = get_user_model().objects.create_user(username="other", password="testpass123")
-    client.force_login(other)
-    resp = client.post(f"/api/orders/{order['id']}/pay/")
+    api_client.login(other)
+    resp = api_client.pay_order(order["id"])
 
     assert resp.status_code == 404
     assert resp.json()["error"] == "order not found"

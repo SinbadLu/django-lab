@@ -15,15 +15,19 @@
 | `booking/serializers.py` | DRF 序列化器：航班/订单对象 → JSON |
 | `booking/views.py` | DRF 接口视图（`@api_view`）+ 需要登录的 UI 页面；订单接口用 `IsAuthenticated` |
 | `booking/urls.py` | 接口路由，挂在 `/api/` 下 |
-| `booking/conftest.py` | 测试夹具：`make_flight`、`flight`、`user`、`post_json` |
+| `booking/conftest.py` | 测试夹具：`make_flight`、`flight`、`user`、`post_json`、`api_client`；按文件名给 Allure 自动打 feature 标签 |
+| `booking/api_client.py` | 接口客户端封装 `BookingApiClient`：URL、JSON 序列化、登录 |
+| `booking/pages.py` | UI Page Object：`LoginPage`、`FlightsPage` 封装元素定位和操作 |
 | `booking/test_smoke.py` | 冒烟测试 |
 | `booking/test_models.py` | 模型测试：默认值、唯一约束、外键、订单归属 |
 | `booking/test_services.py` | 业务逻辑测试（不经过 HTTP），含越权支付/退票 |
-| `booking/test_api.py` | 接口测试：登录校验、下单/支付/退票、只能看自己的订单 |
-| `booking/test_ui.py` | UI 自动化：Playwright 走“登录 → 查航班 → 选座下单 → 支付 → 退票” |
+| `booking/test_api.py` | 接口测试：登录校验、下单/支付/退票、只能看自己的订单（使用 `api_client`） |
+| `booking/test_data/order_cases.yaml` | 数据驱动用例数据：下单的边界/超卖/非法航班 |
+| `booking/test_data_driven.py` | 读取 YAML 并用 `parametrize` 展开成 7 条用例 |
+| `booking/test_ui.py` | UI 自动化：Playwright + Page Object 走“登录 → 查航班 → 选座下单 → 支付 → 退票” |
 | `booking/templates/booking/flights.html` | 页面 `/ui/`：查询、选座下单、我的订单（支付/退票按钮）、退出 |
 | `booking/ui_urls.py` | `/ui/` 的路由 |
-| `pytest.ini` | `DJANGO_SETTINGS_MODULE = flight_site.settings` |
+| `pytest.ini` | `DJANGO_SETTINGS_MODULE = flight_site.settings`；`--alluredir=allure-results` 输出 Allure 结果 |
 | `seed_demo_data.py` | 重置演示数据 + 创建演示账号 `demo / demo12345` |
 | `perf/locustfile.py` | Locust 压测脚本（`on_start` 走网页登录拿 session，后续带 CSRF 头） |
 | `requirements.txt` | 测试依赖（含 `mysqlclient`） |
@@ -64,7 +68,7 @@
    ```
 
 4. `settings.py` 的逻辑：读到 `DB_NAME`（环境变量或 `.env`）就用 MySQL，否则用 SQLite。pytest 会自动建一个独立的测试库（`test_flight_lab`），用完销毁，不会动开发库；用户需要有建库/删库权限（所以示例里给了 `*.*` 权限，本机开发方便；生产要收窄）。CI 上没有 `.env`，所以跑的是 SQLite。
-5. 本机已验证：MySQL 下 `pytest -q` 为 **36 passed**；`migrate` 和 `seed_demo_data.py` 也在 `flight_lab` 上执行成功。
+5. 本机已验证：MySQL 下 `pytest -q` 为 **43 passed**；无 `.env` 的 SQLite 模式同样 **43 passed**；`migrate` 和 `seed_demo_data.py` 也在 `flight_lab` 上执行成功。
 
 ## 接口
 
@@ -108,8 +112,22 @@
 
 ```text
 ..\venv\Scripts\python.exe -m pytest booking/test_ui.py -q   # 3 passed
-..\venv\Scripts\python.exe -m pytest -q                      # 36 passed
+..\venv\Scripts\python.exe -m pytest -q                      # 43 passed
 ```
+
+## 测试框架增强
+
+- **API Client 封装**：`booking/api_client.py` 的 `BookingApiClient` 把 URL、JSON 序列化、登录收在一起；`booking/conftest.py` 提供 `api_client` 夹具。用例只写 `api_client.create_order("CZ100", 2)`，接口地址/字段变了只改 client。`test_api.py` 已全部改用它。
+- **数据驱动**：`booking/test_data/order_cases.yaml` 存下单用例数据，`test_data_driven.py` 用 `pytest.mark.parametrize` 读 YAML，7 条用例覆盖取整边界、超卖、0/负数座位、非法航班；加数据只改 YAML。
+- **Page Object**：`booking/pages.py` 定义 `LoginPage`、`FlightsPage`，UI 用例只写“登录、下单、支付、退票”，元素定位统一在页面对象里；定位用 `data-testid`。
+- **Allure 报告**：`allure-pytest` 已写入 `requirements.txt`；`pytest.ini` 的 `--alluredir=allure-results --clean-alluredir` 让每次 pytest 自动生成原始结果；`conftest.py` 里的 autouse 夹具按测试文件名自动打 feature 标签（冒烟/账号/模型/业务/接口/数据驱动/UI）。
+  生成 HTML 报告：
+
+  ```text
+  allure generate allure-results --clean -o allure-report
+  ```
+
+  本机 Allure CLI 在 `E:\新建文件夹\tools\allure-2.46.2\bin\allure.bat`，已生成 `allure-report/`（`allure-results/` 和 `allure-report/` 都已 gitignore）。CI 里也会下载 Allure CLI、生成并上传结果和报告 artifact。
 
 ## 性能测试（Locust）
 
@@ -138,10 +156,10 @@
 
 ## CI（GitHub Actions）
 
-- `requirements.txt`：跑测试需要的依赖（Django 5.2.20、DRF、pytest、pytest-django、playwright、pytest-playwright、mysqlclient）。
-- `.github/workflows/ci.yml`：push / PR 时在 Ubuntu 上自动：装 Python 3.12 → 装 MySQL 客户端头文件（编译 mysqlclient 用）→ `pip install -r requirements.txt` → `python -m playwright install --with-deps chromium` → `python -m pytest -q`。CI 上没有 `.env`，所以测试走 SQLite。
+- `requirements.txt`：跑测试需要的依赖（Django 5.2.20、DRF、pytest、pytest-django、playwright、pytest-playwright、mysqlclient、allure-pytest、PyYAML）。
+- `.github/workflows/ci.yml`：push / PR 时在 Ubuntu 上自动：装 Python 3.12 → 装 MySQL 客户端头文件（编译 mysqlclient 用）→ `pip install -r requirements.txt` → `python -m playwright install --with-deps chromium` → `python -m pytest -q` → 下载 Allure CLI → 生成 HTML 报告 → 上传 `allure-results` / `allure-report` artifact。CI 上没有 `.env`，所以测试走 SQLite。
 - `.gitignore`：忽略 `db.sqlite3`、`.env`、`ms-playwright/`、`__pycache__/`、`.pytest_cache/`、`.venv/`。
-- 本地模拟过一次 CI：新建空虚拟环境 → 只装 `requirements.txt` → `pytest -q`。这次是在加入认证之前做的（当时 26 passed，Django 还是 6.1）；之后新增的是 accounts 应用和相关测试，本机 venv 在 Django 5.2.20 下全量 **36 passed**（MySQL）。
+- 本地模拟过一次 CI：新建空虚拟环境 → 只装 `requirements.txt` → `pytest -q`。这次是在加入认证之前做的（当时 26 passed，Django 还是 6.1）；之后新增的是 accounts 应用、API client、数据驱动、Page Object 和 Allure，本机 venv 在 Django 5.2.20 下全量 **43 passed**（MySQL 和 SQLite 都验证过）。
 - 要真正跑起来：在 GitHub 建一个空仓库（不要勾选自动生成 README），把本目录 push 上去，Actions 页会自动出现一次 `CI` 运行。认证用 GitHub Desktop 或 Git Credential Manager 登录最省事。
 
 ```text

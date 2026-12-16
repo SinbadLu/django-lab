@@ -1,0 +1,41 @@
+# 数据驱动用例：每一条是 POST /api/orders/ 的一组输入和期望结果
+# 测试代码不需要为每组数据写一个函数，pytest 会按 id 把每条数据展开成一条用例。
+- id: cz100_one_seat
+  flight_code: CZ100
+  seats: 1
+  expected_status: 201
+
+- id: cz100_all_ten_seats
+  flight_code: CZ100
+  seats: 10
+  expected_status: 201
+
+- id: cz100_eleven_seats
+  flight_code: CZ100
+  seats: 11
+  expected_status: 400
+  expected_error: not enough seats
+
+- id: zero_seats
+  flight_code: CZ100
+  seats: 0
+  expected_status: 400
+  expected_error: seats must be a positive integer
+
+- id: negative_seats
+  flight_code: CZ100
+  seats: -1
+  expected_status: 400
+  expected_error: seats must be a positive integer
+
+- id: mu200_overbooking
+  flight_code: MU200
+  seats: 2
+  expected_status: 400
+  expected_error: not enough seats
+
+- id: unknown_flight
+  flight_code: XX999
+  seats: 1
+  expected_status: 404
+  expected_error: flight not found

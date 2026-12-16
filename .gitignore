@@ -10,6 +10,10 @@ db.sqlite3
 # 本地 MySQL 连接信息（含密码）
 .env
 
+# Allure 报告产物
+allure-results/
+allure-report/
+
 # Playwright 浏览器（几百 MB，CI 上现装，不提交）
 ms-playwright/
 

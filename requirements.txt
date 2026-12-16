@@ -6,3 +6,5 @@ pytest-django==4.14.0
 playwright==1.66.0
 pytest-playwright==0.10.0
 mysqlclient==2.3.2
+allure-pytest==2.16.2
+PyYAML==6.0.5
