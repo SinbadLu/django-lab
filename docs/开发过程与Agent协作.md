@@ -51,6 +51,10 @@
   改为 `on_start` 登录一次、后续复用 Session + CSRF。
 - **真实 HTTP 的 CSRF**：Django test client 往往看不出真实 Cookie/CSRF 问题，补 `test_http.py`
   用 requests + live_server 走登录表单 → Session → `X-CSRFToken` → 选座下单 → 支付 → 退票。
+- **SQLite UI 首屏并发**：CI 的 SQLite 任务里，页面首屏同时发 `/api/flights/` 和 `/api/orders/` 两个请求，
+  在共享内存测试库 + live_server 多线程下偶发 `InterfaceError: bad parameter or other API misuse`，
+  导致 `get_by_test_id("results")` 为空；把首屏初始化改成串行 `await search(); await loadOrders();`
+  后回归通过。这个问题说明真实浏览器/真实 HTTP 测试能抓到 Django test client 看不到的并发问题。
 
 ## 4. 我负责 vs Agent 负责（面试口径）
 

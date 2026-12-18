@@ -358,8 +358,14 @@
     document.getElementById("search-form").addEventListener("submit", search);
     document.getElementById("confirm-seat-booking").addEventListener("click", confirmSeatBooking);
     document.getElementById("close-seat-panel").addEventListener("click", closeSeatPanel);
-    search();       // 页面加载后自动查一次航班
-    loadOrders();   // 同时加载我的订单
+
+    // 页面加载时“先查航班、再加载我的订单”，串行请求。
+    // 两个 fetch 同时打 SQLite 的共享内存测试库时，会在 live_server 多线程下出现
+    // “bad parameter or other API misuse”；串行既避免了这一点，也避免消息互相覆盖。
+    (async function init() {
+      await search();
+      await loadOrders();
+    })();
   </script>
 </body>
 </html>
