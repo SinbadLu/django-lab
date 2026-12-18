@@ -135,6 +135,8 @@ held --cancel（起飞前 24h 外）--> cancelled（未付款，退款 0）
 | `perf/locustfile.py`、`perf/RESULTS.md` | Locust 混合场景脚本与 SQLite/MySQL 实测结果 |
 | `seed_demo_data.py` | 重置演示数据与演示账号 |
 | `api-assertions/` | Apifox/Postman 接口断言集合（12 个请求）、环境与导入说明 |
+| `AGENTS.md` | 开发/协作规范：分层、认证、迁移、测试门禁、任务卡模板、人工复核清单 |
+| `docs/开发过程与Agent协作.md` | 任务拆解、上下文供给、质量闭环、过程里抓到的问题、人/Agent 分工 |
 | `docs/面试准备.md` | 项目讲解、设计决策、常见追问与回答、演示脚本 |
 | `docs/测试用例清单.md` | `pytest --collect-only` 生成的全部 67 条用例清单 |
 
