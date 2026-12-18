@@ -31,4 +31,5 @@ class OrderSerializer(serializers.ModelSerializer):
     class Meta:
         model = Order
         # created_at 是 DateTimeField，DRF 会输出 ISO 时间字符串
-        fields = ["id", "flight_code", "seats", "status", "amount", "created_at"]
+        # seat_numbers 是 JSONField，输出成字符串数组，例如 ["1A", "1B"]
+        fields = ["id", "flight_code", "seats", "seat_numbers", "status", "amount", "created_at"]

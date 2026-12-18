@@ -64,12 +64,24 @@ class Order(models.Model):
 
     amount = models.DecimalField("总价", max_digits=10, decimal_places=2)
 
+    # 选座结果：保存具体座位号，例如 ["1A", "1B"]。
+    # JSONField 在 SQLite / MySQL 8 上都可用，保存的是 JSON 数组。
+    # 默认空列表是为了兼容旧数据；新订单一定会由服务层写入座位号。
+    seat_numbers = models.JSONField("座位号", default=list, blank=True)
+
     # auto_now_add=True：创建记录时自动填入当前时间，之后不再变
     created_at = models.DateTimeField("创建时间", auto_now_add=True)
 
     class Meta:
         # 默认排序：创建时间新的在前；时间相同再按 id 倒序（保证顺序稳定）
         ordering = ["-created_at", "-id"]
+        # 针对真实查询路径的联合索引：
+        #   - 我的订单：WHERE user_id = ? ORDER BY created_at DESC, id DESC
+        #   - 座位占用/库存计算：WHERE flight_id = ? AND status != 'cancelled'
+        indexes = [
+            models.Index(fields=["user", "-created_at", "-id"], name="order_user_recent_idx"),
+            models.Index(fields=["flight", "status"], name="order_flight_status_idx"),
+        ]
 
     def __str__(self):
         # self.pk 是主键 id；未保存到数据库时是 None

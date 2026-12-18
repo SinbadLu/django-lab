@@ -82,6 +82,18 @@ def flight_detail(request, code):
     return Response(FlightSerializer(flight).data)
 
 
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def flight_seats(request, code):
+    """GET /api/flights/<code>/seats/ —— 座位图：总座位、可选座位、已占座位（公开接口）。"""
+    try:
+        data = services.seat_map(code)
+    except BookingError as exc:
+        # 座位图只可能是“航班不存在”这一种业务异常
+        return Response({"error": str(exc)}, status=404)
+    return Response(data)
+
+
 @api_view(["GET", "POST"])
 @permission_classes([IsAuthenticated])
 def orders(request):
@@ -89,6 +101,7 @@ def orders(request):
     同一个 URL 根据 HTTP 方法做不同的事：
       GET  /api/orders/  查当前登录用户自己的订单列表
       POST /api/orders/  下单，请求体 {"flight_code": "CZ100", "seats": 2}
+                         可选 "seat_numbers": ["1A", "1B"] 指定座位；不传则自动分配
 
     @permission_classes([IsAuthenticated])：没带有效认证信息时，DRF 直接返回 401，
     下面的视图代码根本不会执行。
@@ -116,9 +129,14 @@ def orders(request):
     if not isinstance(code, str) or not isinstance(seats, int) or isinstance(seats, bool):
         return Response({"error": "flight_code (string) and seats (int) are required"}, status=400)
 
-    # 业务规则（库存、金额、创建订单）全在 services.hold_seats，这里只负责调用
+    # 可选字段：用户在线选中的座位号。不传（或传 null）就由服务层自动分配。
+    seat_numbers = data.get("seat_numbers")
+    if seat_numbers is not None and not isinstance(seat_numbers, list):
+        return Response({"error": "seat_numbers must be a list of seat labels"}, status=400)
+
+    # 业务规则（库存、座位合法性、金额、创建订单）全在 services.hold_seats，这里只负责调用
     try:
-        order = services.hold_seats(code, seats, request.user)
+        order = services.hold_seats(code, seats, request.user, seat_numbers=seat_numbers)
     except BookingError as exc:
         # 业务异常映射成 HTTP 状态码：找不到航班 404，库存不足/参数问题 400
         status = 404 if str(exc) == "flight not found" else 400

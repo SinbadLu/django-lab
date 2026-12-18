@@ -70,3 +70,50 @@ def test_login_with_wrong_password(client, db):
     # 密码错误：表单校验失败，重新显示登录页（200），没有写 session
     assert resp.status_code == 200
     assert not client.session.get("_auth_user_id")
+
+
+def test_register_requires_phone(client, db):
+    # 注册表单把手机号设为必填：不填手机号不能创建账号
+    resp = client.post("/accounts/register/", {
+        "username": "no-phone",
+        "phone": "",
+        "password1": PASSWORD,
+        "password2": PASSWORD,
+    })
+
+    assert resp.status_code == 200
+    assert not User.objects.filter(username="no-phone").exists()
+
+
+def test_register_rejects_duplicate_phone(client, db):
+    User.objects.create_user(username="alice", phone="13800000000", password=PASSWORD)
+
+    resp = client.post("/accounts/register/", {
+        "username": "bob",
+        "phone": "13800000000",
+        "password1": PASSWORD,
+        "password2": PASSWORD,
+    })
+
+    # 同一个手机号不能注册第二个账号，页面显示表单错误
+    assert resp.status_code == 200
+    assert not User.objects.filter(username="bob").exists()
+    assert "该手机号已注册" in resp.content.decode("utf-8")
+
+
+def test_login_with_phone(client, db):
+    user = User.objects.create_user(username="bob", phone="13900000000", password=PASSWORD)
+
+    # 登录表单的 username 字段也接受手机号（认证后端统一处理）
+    resp = client.post("/accounts/login/", {"username": "13900000000", "password": PASSWORD})
+
+    assert resp.status_code == 302
+    assert resp.url == "/ui/"
+    assert client.session.get("_auth_user_id") == str(user.pk)
+
+
+def test_logout_get_is_not_allowed(client, db):
+    # Django 5 的 LogoutView 只接受 POST，防止被图片/链接诱导退出
+    resp = client.get("/accounts/logout/")
+
+    assert resp.status_code == 405

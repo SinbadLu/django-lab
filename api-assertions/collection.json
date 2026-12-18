@@ -1,0 +1,384 @@
+{
+  "info": {
+    "_postman_id": "d5d3f7a2-2b0e-4e16-9a6f-6f5a1f0e9a11",
+    "name": "畅游机票 API · Apifox/Postman 接口断言",
+    "description": "接口断言集合（Postman Collection v2.1，可直接导入 Apifox 或 Postman）。\n使用前：\n1. 在 django-lab 目录启动服务：..\\venv\\Scripts\\python.exe manage.py runserver\n2. 重置演示数据：..\\venv\\Scripts\\python.exe seed_demo_data.py\n3. 导入 collection.json + environment.json，选择环境 django-lab local（baseUrl=http://127.0.0.1:8000/api）\n4. 用 Collection Runner 按顺序运行 01~12。集合已配置 Basic Auth（demo/demo12345），第 11 条单独设为 No Auth 用来验证 401。\n注意：05 会占用 04 取到的两个座位，07 退票后释放；如果中途失败请重新 seed 后整体再跑。",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "basic",
+    "basic": [
+      { "key": "username", "value": "demo", "type": "string" },
+      { "key": "password", "value": "demo12345", "type": "string" }
+    ]
+  },
+  "item": [
+    {
+      "name": "01 ping 健康检查",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"状态码 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"返回 {status: ok}\", function () {",
+              "    pm.expect(pm.response.json()).to.eql({ status: \"ok\" });",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/ping/",
+        "description": "最简单的接口，用来确认服务和环境变量都通了。"
+      }
+    },
+    {
+      "name": "02 查询航班（取第一个航班号）",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"状态码 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "var json = pm.response.json();",
+              "pm.test(\"至少有两条航班\", function () {",
+              "    pm.expect(json.items.length).to.be.at.least(2);",
+              "});",
+              "pm.test(\"字段齐全\", function () {",
+              "    var keys = [\"id\", \"code\", \"origin\", \"destination\", \"departure\", \"price\", \"seats\"];",
+              "    keys.forEach(function (k) { pm.expect(json.items[0]).to.have.property(k); });",
+              "});",
+              "// 把第一个航班号存进变量，后面的请求用 {{flightCode}} 引用",
+              "pm.collectionVariables.set(\"flightCode\", json.items[0].code);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/flights/?origin=广州&destination=北京",
+        "description": "带查询参数的 GET。注意响应里把第一个航班号写进了集合变量 flightCode。"
+      }
+    },
+    {
+      "name": "03 查询单个航班",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"状态码 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"code 与变量一致\", function () {",
+              "    pm.expect(pm.response.json().code).to.eql(pm.collectionVariables.get(\"flightCode\"));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/flights/{{flightCode}}/",
+        "description": "路径参数：URL 里引用变量 {{flightCode}}。"
+      }
+    },
+    {
+      "name": "04 查询座位图（取两个可用座位）",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"状态码 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "var json = pm.response.json();",
+              "pm.test(\"座位图字段齐全\", function () {",
+              "    pm.expect(json).to.have.property(\"capacity\");",
+              "    pm.expect(json).to.have.property(\"remaining\");",
+              "    pm.expect(json.available_seats).to.be.an(\"array\");",
+              "    pm.expect(json.taken_seats).to.be.an(\"array\");",
+              "});",
+              "pm.test(\"至少有 2 个可选座位\", function () {",
+              "    pm.expect(json.available_seats.length).to.be.at.least(2);",
+              "});",
+              "// 取最前面的两个可选座位，下一条下单请求用它们选座",
+              "pm.collectionVariables.set(\"seatOne\", json.available_seats[0]);",
+              "pm.collectionVariables.set(\"seatTwo\", json.available_seats[1]);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/flights/{{flightCode}}/seats/",
+        "description": "座位图接口：返回总座位数、剩余座位、可选座位、已占用座位。"
+      }
+    },
+    {
+      "name": "05 选座下单",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"状态码 201\", function () {",
+              "    pm.response.to.have.status(201);",
+              "});",
+              "var json = pm.response.json();",
+              "pm.test(\"订单状态为 held\", function () {",
+              "    pm.expect(json.status).to.eql(\"held\");",
+              "});",
+              "pm.test(\"座位数为 2\", function () {",
+              "    pm.expect(json.seats).to.eql(2);",
+              "});",
+              "pm.test(\"座位号与选择一致\", function () {",
+              "    pm.expect(json.seat_numbers).to.eql([",
+              "        pm.collectionVariables.get(\"seatOne\"),",
+              "        pm.collectionVariables.get(\"seatTwo\")",
+              "    ]);",
+              "});",
+              "// 保存订单号与金额，供支付/退票/重复退票请求使用",
+              "pm.collectionVariables.set(\"orderId\", json.id);",
+              "pm.collectionVariables.set(\"orderAmount\", json.amount);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"flight_code\": \"{{flightCode}}\",\n  \"seats\": 2,\n  \"seat_numbers\": [\"{{seatOne}}\", \"{{seatTwo}}\"]\n}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{baseUrl}}/orders/",
+        "description": "POST JSON；带 seat_numbers 表示在线选座，不传则由后端自动分配最早可用座位。"
+      }
+    },
+    {
+      "name": "06 支付订单",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"状态码 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"状态变为 paid\", function () {",
+              "    pm.expect(pm.response.json().status).to.eql(\"paid\");",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/orders/{{orderId}}/pay/",
+        "description": "路径里引用上一步保存的 orderId；只能支付自己的 held 订单。"
+      }
+    },
+    {
+      "name": "07 退票",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"状态码 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"退款金额等于订单金额\", function () {",
+              "    var expected = Number(pm.collectionVariables.get(\"orderAmount\"));",
+              "    pm.expect(pm.response.json().refund).to.eql(expected);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/orders/{{orderId}}/cancel/",
+        "description": "起飞时间在 3 天后，满足 24 小时规则；退票后座位释放。"
+      }
+    },
+    {
+      "name": "08 不存在的航班 -> 404",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"状态码 404\", function () {",
+              "    pm.response.to.have.status(404);",
+              "});",
+              "pm.test(\"错误信息正确\", function () {",
+              "    pm.expect(pm.response.json().error).to.eql(\"flight not found\");",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/flights/XX999/",
+        "description": "异常路径的断言：状态码 + 错误消息。"
+      }
+    },
+    {
+      "name": "09 超卖 -> 400",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"状态码 400\", function () {",
+              "    pm.response.to.have.status(400);",
+              "});",
+              "pm.test(\"错误信息正确\", function () {",
+              "    pm.expect(pm.response.json().error).to.eql(\"not enough seats\");",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"flight_code\": \"MU200\",\n  \"seats\": 2\n}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{baseUrl}}/orders/",
+        "description": "MU200 只有 1 个座位，买 2 个应该被业务规则拒绝。"
+      }
+    },
+    {
+      "name": "10 重复退票 -> 400",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"状态码 400\", function () {",
+              "    pm.response.to.have.status(400);",
+              "});",
+              "pm.test(\"错误信息正确\", function () {",
+              "    pm.expect(pm.response.json().error).to.eql(\"order already cancelled\");",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/orders/{{orderId}}/cancel/",
+        "description": "第 07 步已退过票，再退一次应被拒绝（状态机断言）。"
+      }
+    },
+    {
+      "name": "11 未登录访问下单 -> 401",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"状态码 401\", function () {",
+              "    pm.response.to.have.status(401);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"flight_code\": \"{{flightCode}}\",\n  \"seats\": 1\n}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{baseUrl}}/orders/",
+        "auth": {
+          "type": "noauth"
+        },
+        "description": "请求级 No Auth 覆盖集合级 Basic Auth，用来验证未登录必须返回 401。"
+      }
+    },
+    {
+      "name": "12 我的订单（只返回自己的）",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"状态码 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "var json = pm.response.json();",
+              "pm.test(\"items 是数组\", function () {",
+              "    pm.expect(json.items).to.be.an(\"array\");",
+              "});",
+              "pm.test(\"能查到刚退掉的订单且状态为 cancelled\", function () {",
+              "    var expectedId = Number(pm.collectionVariables.get(\"orderId\"));",
+              "    var found = json.items.filter(function (item) {",
+              "        return item.id === expectedId;",
+              "    })[0];",
+              "    pm.expect(found, \"订单列表里没有找到 orderId\").to.not.be.undefined;",
+              "    pm.expect(found.status).to.eql(\"cancelled\");",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/orders/",
+        "description": "集合级 Basic Auth 下，只返回 demo 用户自己的订单。"
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8000/api"
+    }
+  ]
+}

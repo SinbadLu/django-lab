@@ -1,0 +1,15 @@
+{
+  "id": "3b6e2c1a-8f43-4c6e-9a11-0d2f4b7c9e21",
+  "name": "django-lab local",
+  "values": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8000/api",
+      "type": "default",
+      "enabled": true
+    }
+  ],
+  "_postman_variable_scope": "environment",
+  "_postman_exported_at": "2026-12-15T00:00:00.000Z",
+  "_postman_exported_using": "Postman/11"
+}

@@ -100,6 +100,12 @@ def test_invalid_json_returns_400(api_client, user):
     assert resp.status_code == 400
     assert resp.json()["error"] == "invalid JSON body"
 
+    # JSON 合法但不是对象（比如数组）也应按非法请求体处理
+    resp = api_client.create_order_raw('["CZ100", 2]')
+
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "invalid JSON body"
+
 
 # ---------- 支付 / 退票 / 订单列表 ----------
 def test_pay_then_cancel_flow(api_client, user, flight):
@@ -158,3 +164,72 @@ def test_cannot_pay_other_users_order_via_api(api_client, user, flight):
     assert resp.status_code == 404
     assert resp.json()["error"] == "order not found"
     assert Order.objects.get(pk=order["id"]).status == Order.Status.HELD
+
+
+# ---------- 在线选座 / 新增鉴权场景 ----------
+def test_order_endpoints_require_login(api_client, user, flight):
+    # 先用登录态创建一笔订单，再退出：列表/支付/退票都必须重新登录才能访问
+    api_client.login(user)
+    order = api_client.create_order("CZ100", 1).json()
+    api_client.logout()
+
+    assert api_client.list_orders().status_code == 401
+    assert api_client.pay_order(order["id"]).status_code == 401
+    assert api_client.cancel_order(order["id"]).status_code == 401
+
+    # 未授权的请求不能产生副作用：订单还是 held，库存还是 9
+    flight.refresh_from_db()
+    assert flight.seats == 9
+    assert Order.objects.get(pk=order["id"]).status == Order.Status.HELD
+
+
+def test_seat_map_and_selected_seats(api_client, user, flight):
+    # 座位图是公开接口；不存在的航班返回 404
+    unknown = api_client.get_seat_map("XX999")
+    assert unknown.status_code == 404
+    assert unknown.json()["error"] == "flight not found"
+
+    api_client.login(user)
+    resp = api_client.create_order("CZ100", 2, seat_numbers=["1C", "2A"])
+    assert resp.status_code == 201
+    assert resp.json()["seat_numbers"] == ["1C", "2A"]
+
+    seat_map = api_client.get_seat_map("CZ100")
+    assert seat_map.status_code == 200
+    data = seat_map.json()
+    assert data["capacity"] == 10
+    assert data["remaining"] == 8
+    assert data["taken_seats"] == ["1C", "2A"]
+    assert "1C" not in data["available_seats"]
+
+    flight.refresh_from_db()
+    assert flight.seats == 8
+
+
+def test_create_order_rejects_conflicting_seat(api_client, user, flight):
+    api_client.login(user)
+    assert api_client.create_order("CZ100", 1, seat_numbers=["1A"]).status_code == 201
+
+    # 同一座位被第二个订单选中 -> 业务规则拒绝，且不产生第二笔订单
+    resp = api_client.create_order("CZ100", 1, seat_numbers=["1A"])
+
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "seat already taken: 1A"
+    assert Order.objects.count() == 1
+    flight.refresh_from_db()
+    assert flight.seats == 9
+
+
+def test_cancel_other_users_order_is_404_via_api(api_client, user, flight):
+    api_client.login(user)
+    order = api_client.create_order("CZ100", 1).json()
+
+    other = get_user_model().objects.create_user(username="other2", password="testpass123")
+    api_client.login(other)
+    resp = api_client.cancel_order(order["id"])
+
+    assert resp.status_code == 404
+    assert resp.json()["error"] == "order not found"
+    assert Order.objects.get(pk=order["id"]).status == Order.Status.HELD
+    flight.refresh_from_db()
+    assert flight.seats == 9

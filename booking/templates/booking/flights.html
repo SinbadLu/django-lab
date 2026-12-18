@@ -4,17 +4,27 @@
   <meta charset="utf-8">
   <title>畅游 · 机票预订</title>
   <style>
-    body { font-family: "Microsoft YaHei", sans-serif; max-width: 860px; margin: 32px auto; padding: 0 16px; color: #222; }
+    body { font-family: "Microsoft YaHei", sans-serif; max-width: 920px; margin: 32px auto; padding: 0 16px; color: #222; }
     .topbar { display: flex; gap: 12px; align-items: center; justify-content: flex-end; font-size: 14px; }
     .topbar form { margin: 0; }
     h1 { font-size: 22px; margin-bottom: 8px; }
+    h2 { font-size: 18px; margin-top: 22px; }
     form.search { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
     input, select { padding: 4px 8px; }
     input[type=text] { width: 110px; }
     button { padding: 4px 12px; cursor: pointer; }
+    button:disabled { cursor: not-allowed; opacity: 0.55; }
     table { width: 100%; border-collapse: collapse; margin-top: 10px; }
     th, td { border: 1px solid #ddd; padding: 6px 10px; text-align: left; font-size: 14px; }
     #message { min-height: 20px; color: #c83730; }
+    #seat-panel { border: 1px solid #cfd8e3; border-radius: 6px; padding: 12px 16px; margin-top: 16px; background: #fafcff; }
+    #seat-grid { display: grid; grid-template-columns: repeat(6, 46px); gap: 6px; margin: 10px 0 14px; }
+    .seat { width: 42px; padding: 4px 0; font-size: 13px; text-align: center; }
+    .seat.selected { background: #2f6fdb; color: #fff; border-color: #2f6fdb; }
+    .seat.taken { background: #eee; }
+    .seat-legend { font-size: 13px; color: #555; margin: 6px 0; }
+    .seat-legend .selected { background: #2f6fdb; color: #fff; padding: 1px 6px; }
+    .seat-legend .taken { background: #eee; padding: 1px 6px; }
   </style>
 </head>
 <body>
@@ -38,15 +48,28 @@
 
   <table>
     <thead>
-      <tr><th>航班</th><th>起飞时间</th><th>价格</th><th>余票</th><th>座位数</th><th>操作</th></tr>
+      <tr><th>航班</th><th>起飞时间</th><th>价格</th><th>余票</th><th>票数</th><th>操作</th></tr>
     </thead>
     <tbody id="results" data-testid="results"></tbody>
   </table>
 
+  <!-- 在线选座：点“选座”后加载该航班的座位图，选中座位再下单 -->
+  <section id="seat-panel" data-testid="seat-panel" hidden>
+    <h2>在线选座 · <span id="seat-flight" data-testid="seat-flight"></span></h2>
+    <p class="seat-legend">
+      <span class="selected">蓝色</span> 已选座位，
+      <span class="taken">灰色</span> 已被占用，
+      已选：<span id="selected-seats" data-testid="selected-seats">无</span>
+    </p>
+    <div id="seat-grid" data-testid="seat-grid"></div>
+    <button id="confirm-seat-booking" data-testid="confirm-seat-booking" type="button" disabled>确认选座并下单</button>
+    <button id="close-seat-panel" data-testid="close-seat-panel" type="button">取消</button>
+  </section>
+
   <h2>我的订单</h2>
   <table>
     <thead>
-      <tr><th>订单号</th><th>航班</th><th>座位数</th><th>状态</th><th>金额</th><th>操作</th></tr>
+      <tr><th>订单号</th><th>航班</th><th>座位数</th><th>座位</th><th>状态</th><th>金额</th><th>操作</th></tr>
     </thead>
     <tbody id="my-orders" data-testid="my-orders"></tbody>
   </table>
@@ -56,10 +79,28 @@
     const results = document.getElementById("results");
     const message = document.getElementById("message");
     const myOrders = document.getElementById("my-orders");
+    const seatPanel = document.getElementById("seat-panel");
+    const seatGrid = document.getElementById("seat-grid");
+    const seatFlightLabel = document.getElementById("seat-flight");
+    const selectedSeatsText = document.getElementById("selected-seats");
+    const confirmSeatBtn = document.getElementById("confirm-seat-booking");
     // 后端返回的状态是英文（held/paid/cancelled），页面上显示成中文
     const STATUS_LABEL = { held: "待支付", paid: "已支付", cancelled: "已取消" };
 
+    // 当前正在选座的航班与已选座位，只在浏览器内存里，刷新页面会清空
+    let currentSeatFlight = null;
+    let selectedSeatNumbers = [];
+    let seatSelectionLimit = 0;
+
     function showMessage(text) { message.textContent = text; }
+
+    // 后端数据渲染进 innerHTML 前先转义，避免存储型 XSS（航班/城市等由后台录入）
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, function (ch) {
+        const map = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+        return map[ch];
+      });
+    }
 
     // 从 cookie 里取 CSRF token：DRF 的 SessionAuthentication 要求 POST 带 X-CSRFToken
     function getCookie(name) {
@@ -76,10 +117,117 @@
       return { "Content-Type": "application/json", "X-CSRFToken": getCookie("csrftoken") };
     }
 
+    // 座位号排序：按排号数字、再按 A~F 列；例如 1B 排在 1C 前面，2A 排在 1F 后面
+    function seatSortKey(label) {
+      const match = /^(\d+)([A-F])$/.exec(label);
+      if (!match) return Number.MAX_SAFE_INTEGER;
+      return parseInt(match[1], 10) * 10 + "ABCDEF".indexOf(match[2]);
+    }
+
+    function updateSeatSelectionView() {
+      selectedSeatsText.textContent = selectedSeatNumbers.length ? selectedSeatNumbers.join("、") : "无";
+      confirmSeatBtn.disabled = selectedSeatNumbers.length === 0;
+      confirmSeatBtn.textContent = selectedSeatNumbers.length
+        ? "确认选座并下单（" + selectedSeatNumbers.length + " 张）"
+        : "确认选座并下单";
+    }
+
+    // 关闭选座面板，清空选择状态
+    function closeSeatPanel() {
+      seatPanel.hidden = true;
+      seatGrid.innerHTML = "";
+      currentSeatFlight = null;
+      selectedSeatNumbers = [];
+      seatSelectionLimit = 0;
+      updateSeatSelectionView();
+    }
+
+    // 打开选座面板：先请求座位图，再按“已被占用 / 可选”渲染座位按钮
+    async function openSeatPanel(code) {
+      closeSeatPanel();   // 先关掉上一次的选座结果
+      const resp = await fetch("/api/flights/" + encodeURIComponent(code) + "/seats/");
+      const data = await resp.json();
+      if (!resp.ok) { showMessage(data.error || "座位图加载失败"); return; }
+      if (data.capacity > 300) {
+        // 压测用的大航班（如 10000 座）不渲染成座位表，避免浏览器卡顿
+        showMessage("该航班座位较多，请使用“快速下单”，系统会自动分配座位");
+        return;
+      }
+
+      currentSeatFlight = code;
+      selectedSeatNumbers = [];
+      // 每单最多选 5 个座位，也不能超过余票（用座位图接口返回的最新 remaining，避免列表数据过期）
+      seatSelectionLimit = Math.min(5, data.remaining);
+      seatFlightLabel.textContent = code;
+
+      // 把可选的、已占的合并后统一排序，渲染成完整座位图
+      const seats = data.available_seats.map((label) => ({ label: label, available: true }))
+        .concat(data.taken_seats.map((label) => ({ label: label, available: false })));
+      seats.sort((a, b) => seatSortKey(a.label) - seatSortKey(b.label));
+
+      for (const seat of seats) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "seat" + (seat.available ? "" : " taken");
+        btn.textContent = seat.label;
+        btn.disabled = !seat.available;
+        btn.setAttribute("data-testid", "seat-" + seat.label);
+        btn.setAttribute("aria-pressed", "false");
+        if (seat.available) btn.addEventListener("click", () => toggleSeat(seat.label, btn));
+        seatGrid.appendChild(btn);
+      }
+      seatPanel.hidden = false;
+      updateSeatSelectionView();
+    }
+
+    function toggleSeat(label, btn) {
+      const index = selectedSeatNumbers.indexOf(label);
+      if (index >= 0) {
+        selectedSeatNumbers.splice(index, 1);
+        btn.classList.remove("selected");
+        btn.setAttribute("aria-pressed", "false");
+      } else {
+        if (selectedSeatNumbers.length >= seatSelectionLimit) {
+          showMessage("每单最多选择 " + seatSelectionLimit + " 个座位");
+          return;
+        }
+        selectedSeatNumbers.push(label);
+        btn.classList.add("selected");
+        btn.setAttribute("aria-pressed", "true");
+      }
+      updateSeatSelectionView();
+    }
+
+    // 确认选座并下单：把选中的座位号一起提交，后端会校验座位是否仍可用
+    async function confirmSeatBooking() {
+      if (!currentSeatFlight || selectedSeatNumbers.length === 0) return;
+      const code = currentSeatFlight;
+      const chosen = [...selectedSeatNumbers];
+      showMessage("下单中...");
+      const resp = await fetch("/api/orders/", {
+        method: "POST",
+        headers: jsonHeaders(),
+        body: JSON.stringify({ flight_code: code, seats: chosen.length, seat_numbers: chosen }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        showMessage(data.error || "下单失败");
+        // 座位可能刚被别人抢走，重新拉一次座位图让用户看到最新状态
+        await openSeatPanel(code);
+        return;
+      }
+      closeSeatPanel();
+      await search();
+      await loadOrders();
+      showMessage("下单成功，座位 " + (data.seat_numbers || []).join("、")
+        + "，订单号 " + data.id + "，金额 " + data.amount);
+    }
+
     // 查询航班：fetch GET /api/flights/，把返回的每个航班渲染成表格的一行
     // （查询接口是公开的，不需要登录；但页面本身需要登录）
     async function search(ev) {
       if (ev) ev.preventDefault();   // 阻止表单默认刷新页面的行为
+      closeSeatPanel();
       results.innerHTML = "";
       const origin = document.getElementById("origin").value.trim();
       const destination = document.getElementById("destination").value.trim();
@@ -94,10 +242,10 @@
       for (const f of data.items) {
         const tr = document.createElement("tr");
         tr.setAttribute("data-code", f.code);
-        tr.innerHTML = "<td>" + f.code + "</td><td>" + f.departure + "</td><td>"
-                     + f.price + "</td><td class='seats'>" + f.seats + "</td>";
+        tr.innerHTML = "<td>" + escapeHtml(f.code) + "</td><td>" + escapeHtml(f.departure) + "</td><td>"
+                     + escapeHtml(f.price) + "</td><td class='seats'>" + escapeHtml(f.seats) + "</td>";
 
-        // 座位数下拉框：最多选 5 张，且不超过余票
+        // 票数下拉框：最多选 5 张，且不超过余票
         const seatTd = document.createElement("td");
         const sel = document.createElement("select");
         sel.setAttribute("data-testid", "seats-" + f.code);
@@ -112,19 +260,26 @@
 
         const btnTd = document.createElement("td");
         const btn = document.createElement("button");
-        btn.textContent = "下单";
+        btn.textContent = "快速下单";
         btn.setAttribute("data-testid", "book-" + f.code);
         btn.addEventListener("click", () => book(f.code, btn));
         btnTd.appendChild(btn);
+
+        // 在线选座入口：点击后打开座位图
+        const seatBtn = document.createElement("button");
+        seatBtn.textContent = "选座";
+        seatBtn.setAttribute("data-testid", "seat-select-" + f.code);
+        seatBtn.addEventListener("click", () => openSeatPanel(f.code));
+        btnTd.appendChild(seatBtn);
         tr.appendChild(btnTd);
 
         results.appendChild(tr);
       }
     }
 
-    // 下单：从按钮所在行找到座位数下拉框，POST /api/orders/，成功后刷新航班和订单列表
+    // 快速下单：不指定座位，后端自动分配最早的可用座位
     async function book(code, btn) {
-      // closest("tr") 找到这一行的 <tr>，再找里面的 <select>，取出用户选的座位数
+      // closest("tr") 找到这一行的 <tr>，再找里面的 <select>，取出用户选的票数
       const seats = parseInt(btn.closest("tr").querySelector("select").value, 10);
       showMessage("下单中...");
       const resp = await fetch("/api/orders/", {
@@ -167,7 +322,7 @@
       if (!resp.ok) { showMessage(data.error || "订单加载失败"); return; }
       if (data.items.length === 0) {
         const tr = document.createElement("tr");
-        tr.innerHTML = "<td colspan='6'>暂无订单</td>";
+        tr.innerHTML = "<td colspan='7'>暂无订单</td>";
         myOrders.appendChild(tr);
         return;
       }
@@ -175,9 +330,11 @@
         const tr = document.createElement("tr");
         tr.setAttribute("data-order-id", o.id);
         tr.setAttribute("data-status", o.status);
-        tr.innerHTML = "<td>" + o.id + "</td><td>" + o.flight_code + "</td><td>"
-                     + o.seats + "</td><td class='order-status'>" + (STATUS_LABEL[o.status] || o.status)
-                     + "</td><td>" + o.amount + "</td>";
+        tr.innerHTML = "<td>" + escapeHtml(o.id) + "</td><td>" + escapeHtml(o.flight_code) + "</td><td>"
+                     + escapeHtml(o.seats) + "</td><td class='order-seats'>"
+                     + escapeHtml((o.seat_numbers || []).join("、") || "-")
+                     + "</td><td class='order-status'>" + escapeHtml(STATUS_LABEL[o.status] || o.status)
+                     + "</td><td>" + escapeHtml(o.amount) + "</td>";
         const actionTd = document.createElement("td");
         if (o.status === "held") {
           const pay = document.createElement("button");
@@ -199,6 +356,8 @@
     }
 
     document.getElementById("search-form").addEventListener("submit", search);
+    document.getElementById("confirm-seat-booking").addEventListener("click", confirmSeatBooking);
+    document.getElementById("close-seat-panel").addEventListener("click", closeSeatPanel);
     search();       // 页面加载后自动查一次航班
     loadOrders();   // 同时加载我的订单
   </script>

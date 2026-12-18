@@ -8,7 +8,9 @@
 from decimal import Decimal
 
 import pytest
+from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
+from django.db.models import ProtectedError
 
 from booking.models import Flight, Order
 
@@ -51,3 +53,22 @@ def test_order_defaults_and_relation(flight, user):
     # 通过 ForeignKey 的 related_name 反查：flight.orders 是它所有订单的反向管理器
     assert flight.orders.count() == 1
     assert list(flight.orders.all()) == [order]
+
+
+def test_phone_is_unique_in_database(db):
+    # 自定义用户模型把手机号设成唯一；数据库层也会拒绝重复手机号
+    User = get_user_model()
+    User.objects.create_user(username="alice", phone="13800000000", password="StrongPass123")
+
+    with pytest.raises(IntegrityError):
+        with transaction.atomic():
+            User.objects.create_user(username="bob", phone="13800000000", password="StrongPass123")
+
+
+def test_flight_with_orders_cannot_be_deleted(flight, user):
+    # Order.flight 是 on_delete=PROTECT：有订单的航班不允许删除，避免订单指向不存在的航班
+    Order.objects.create(user=user, flight=flight, seats=1, amount=Decimal("1200.00"))
+
+    with pytest.raises(ProtectedError):
+        with transaction.atomic():
+            flight.delete()

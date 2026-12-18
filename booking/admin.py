@@ -14,6 +14,6 @@ class FlightAdmin(admin.ModelAdmin):
 
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
-    list_display = ("id", "user", "flight", "seats", "status", "amount", "created_at")
+    list_display = ("id", "user", "flight", "seats", "seat_numbers", "status", "amount", "created_at")
     list_filter = ("status",)
     search_fields = ("user__username", "flight__code")

@@ -43,10 +43,17 @@ class BookingApiClient:
     def get_flight(self, code):
         return self.client.get(f"/api/flights/{code}/")
 
+    def get_seat_map(self, code):
+        """GET /api/flights/<code>/seats/ —— 座位图。"""
+        return self.client.get(f"/api/flights/{code}/seats/")
+
     # ---------- 订单 ----------
-    def create_order(self, flight_code, seats):
-        """POST /api/orders/，请求体为 JSON。"""
-        return self._post_json("/api/orders/", {"flight_code": flight_code, "seats": seats})
+    def create_order(self, flight_code, seats, seat_numbers=None):
+        """POST /api/orders/，请求体为 JSON；seat_numbers 不传则后端自动分配座位。"""
+        payload = {"flight_code": flight_code, "seats": seats}
+        if seat_numbers is not None:
+            payload["seat_numbers"] = seat_numbers
+        return self._post_json("/api/orders/", payload)
 
     def create_order_raw(self, body):
         """发送原始请求体（用来测试非法 JSON 的情况）。"""

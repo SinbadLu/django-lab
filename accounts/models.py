@@ -17,4 +17,8 @@ from django.db import models
 
 
 class User(AbstractUser):
-    phone = models.CharField("手机号", max_length=20, blank=True)
+    # 手机号既可以在注册时填写，也可以作为登录账号（见 accounts/backends.py）。
+    # unique=True 保证一个手机号只能绑定一个用户；blank=True 允许老数据/后台账号没有手机号。
+    # 数据库里允许 NULL：NULL 不参与唯一约束，所以多个“没有手机号”的用户不会互相冲突。
+    # 表单层（RegisterForm）会把空字符串转成 None，避免 "" 和 "" 相撞。
+    phone = models.CharField("手机号", max_length=20, blank=True, null=True, unique=True)

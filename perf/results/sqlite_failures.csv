@@ -1,0 +1,4 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+POST,下单,CatchResponseError('下单失败：500'),4,2026-12-18T09:32:04Z,2026-12-18T09:32:14Z
+POST,退票,HTTPError('500 Server Error: Internal Server Error for url: 退票'),2,2026-12-18T09:32:03Z,2026-12-18T09:32:05Z
+POST,支付,HTTPError('500 Server Error: Internal Server Error for url: 支付'),2,2026-12-18T09:32:06Z,2026-12-18T09:32:18Z

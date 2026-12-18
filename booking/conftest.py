@@ -17,7 +17,7 @@ from django.utils import timezone
 from booking.api_client import BookingApiClient
 from booking.models import Flight
 
-# 本机练习：浏览器放在 django-lab/ms-playwright（已写进 .gitignore，不会提交）
+# 本机浏览器放在 django-lab/ms-playwright（已写进 .gitignore，不会提交）
 # CI 上没有这个目录，就不设变量，让 Playwright 用自己默认的浏览器安装位置
 _browsers = Path(__file__).resolve().parents[1] / "ms-playwright"
 if _browsers.is_dir():
@@ -75,6 +75,8 @@ FEATURE_BY_FILE = {
     "test_services.py": "业务逻辑",
     "test_api.py": "接口测试",
     "test_data_driven.py": "接口测试（数据驱动）",
+    "test_http.py": "接口测试（requests 黑盒）",
+    "test_concurrency.py": "并发测试（MySQL）",
     "test_ui.py": "UI 自动化",
 }
 

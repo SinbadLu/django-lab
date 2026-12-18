@@ -95,3 +95,31 @@ def test_empty_search_shows_hint(page, live_server):
     flights.search()          # 没有航班：点查询，页面提示“暂无符合条件的航班”
 
     expect(flights.message).to_contain_text("暂无符合条件的航班")
+
+
+def test_select_seats_in_browser(page, live_server):
+    """在线选座：打开座位图 -> 选 1C、2D -> 确认下单 -> 数据库保存座位号。"""
+    create_user()
+    flight = create_flight()
+    login(page, live_server)
+
+    flights = FlightsPage(page)
+    expect(flights.results).to_contain_text("CZ100")
+
+    flights.open_seat_selection("CZ100")
+    expect(flights.seat_panel).to_contain_text("在线选座")
+    flights.select_seats(["1C", "2D"])
+    expect(page.get_by_test_id("selected-seats")).to_contain_text("1C")
+
+    flights.confirm_seat_selection()
+    expect(flights.message).to_contain_text("下单成功")
+    expect(flights.message).to_contain_text("1C")
+
+    order = Order.objects.get(flight=flight)
+    assert order.seat_numbers == ["1C", "2D"]
+    assert order.status == Order.Status.HELD
+
+    # 我的订单里能看到具体座位；库存从 10 变成 8
+    expect(flights.order_row(order.id)).to_contain_text("1C")
+    flight.refresh_from_db()
+    assert flight.seats == 8

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-性能/负载测试练习：用 Locust 模拟很多并发用户反复访问 Django API。
+性能/负载测试：用 Locust 模拟很多并发用户反复访问 Django API。
 
 用法（在 django-lab 目录下，先保证 runserver 在跑，并执行过 seed_demo_data.py）：
 
@@ -10,6 +10,8 @@
     图形界面：
         ..\\venv\\Scripts\\python.exe -m locust -f perf/locustfile.py --host http://127.0.0.1:8000
         然后浏览器打开 http://localhost:8089
+
+SQLite 与 MySQL 的对比结果和失败原因见 perf/RESULTS.md。
 """
 from locust import HttpUser, between, task
 

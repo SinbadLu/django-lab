@@ -69,9 +69,31 @@ class FlightsPage:
         return self
 
     def book(self, code, seats=1):
-        """在指定航班那一行选座位数，然后点下单。"""
+        """快速下单：在指定航班那一行选票数，然后点“快速下单”（座位由后端自动分配）。"""
         self.page.get_by_test_id(f"seats-{code}").select_option(str(seats))
         self.page.get_by_test_id(f"book-{code}").click()
+        return self
+
+    # ---------- 在线选座 ----------
+    @property
+    def seat_panel(self):
+        return self.page.get_by_test_id("seat-panel")
+
+    def open_seat_selection(self, code):
+        """点击航班行里的“选座”，等待座位图加载出来。"""
+        self.page.get_by_test_id(f"seat-select-{code}").click()
+        self.seat_panel.wait_for(state="visible")
+        return self
+
+    def select_seats(self, labels):
+        """逐个点击可选座位；labels 是座位号列表，例如 ["1C", "1D"]。"""
+        for label in labels:
+            self.page.get_by_test_id(f"seat-{label}").click()
+        return self
+
+    def confirm_seat_selection(self):
+        """点击“确认选座并下单”。"""
+        self.page.get_by_test_id("confirm-seat-booking").click()
         return self
 
     def pay(self, order_id):

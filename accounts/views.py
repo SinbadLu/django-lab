@@ -11,7 +11,7 @@ from django.contrib.auth.views import LoginView
 from django.urls import reverse_lazy
 from django.views.generic import CreateView
 
-from .forms import RegisterForm
+from .forms import AppAuthenticationForm, RegisterForm
 
 
 class RegisterView(CreateView):
@@ -32,5 +32,7 @@ class AppLoginView(LoginView):
     """登录页：校验用户名密码 -> 写 session -> 跳 LOGIN_REDIRECT_URL（/ui/）。"""
 
     template_name = "accounts/login.html"
+    # 用户名或手机号都能登录（真正在 authenticate 里兼容，见 accounts/backends.py）
+    authentication_form = AppAuthenticationForm
     # 已登录用户再访问登录页时，直接重定向到登录后的页面，不显示表单
     redirect_authenticated_user = True
